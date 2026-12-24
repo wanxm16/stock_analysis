@@ -39,7 +39,8 @@ stock-analysis/
 │   ├── valuation-financials.md # 超额收益模型做法（银行、保险、券商）
 │   ├── valuation-reit.md       # 收租类公司做法（NAV、P/AFFO、股利折现、每股增长拆解）
 │   ├── valuation-rnpv.md       # 尚无收入公司做法（rNPV）
-│   └── fact-check.md           # 事实核查：七类易错点、核对方法、记录格式
+│   ├── fact-check.md           # 事实核查：七类易错点、核对方法、记录格式
+│   └── writing.md              # 写法、Word/图表工具调用、排版检查
 └── scripts/
     ├── fetch_expectations.py   # 取一致预期、预期修正、财报 EPS 对比与股价反应（yfinance）
     ├── beta.py                 # 按固定口径算 Beta（5 年周度回归 + Blume 调整）
@@ -57,7 +58,7 @@ stock-analysis/
 2. 判断公司特征（见下表），定下财务指标和估值方法。
 3. 读 `references/data-sources.md`，取数。
 4. 读 `references/valuation.md` 和对应的方法文件，跑估值脚本。
-5. 画图、写文章。
+5. 读 `references/writing.md`，画图、写文章。
 6. 事实核查：按 `references/fact-check.md` 回到原始文件逐条核对，记录写进 Excel。
 7. 按 SKILL.md 的"交稿前自查"逐条核对，再交付。
 
