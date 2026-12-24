@@ -18,7 +18,8 @@
   "assumptions": [["末年利润率","判断","21%","近 5 年中位数","回到十年中位数 18%","−3.2 / −3.4"],
                   ["Beta","口径","1.05（5 年周度，Blume 调整）","scripts/beta.py","不做调整 1.08","−0.9 / −0.3"]]
 }
-base_revenue   首个预测年度之前那个完整财年的收入
+base_revenue   首个预测年度之前那个完整财年的收入（该财年还没结束时，用已公布季度加剩余季度指引拼出来，并在文中写明）
+first_fy_end   首个预测财年的结束日。可以在估值日之后 15 个月以内：超过 12 个月时首年现金流全额计入，折现年数按实际天数
 other_claims   少数股东权益 + 优先股 − 重大股权投资
 margin         营业利润率，口径自定（建议已扣股权激励）
 da/capex/nwc   折旧、资本开支占收入；营运资金占新增收入
@@ -31,6 +32,7 @@ first_year    可选，首个预测年的标签。默认取 first_fy_end 的年�
 base_margin、base_da  可选，最近一期的营业利润率和折旧占收入，填了会算“新增折旧完全抵消不掉”的压力测试
 capex_floor   可选，“资本开支不回落”压力测试里的下限（占收入），默认取首个预测年的比例
 assumptions   每行 4 列（假设｜取值｜依据｜参照）或 6 列（假设｜口径或判断｜本文取值｜依据｜另一种合理取法｜每股变化）；每股变化从 alternatives 的输出抄
+implied_fix_years  可选，反推现价时固定前几年的增速不动（如首年已有公司指引），只解之后年份；默认 0
 alternatives  可选，换一种取法重算基准情景，每条写 name 和 set；set 可改情景里的任何一项，以及 net_debt、other_claims、shares、base_revenue
 情景里可以覆盖 wacc、terminal_growth、terminal_ronic；tax/da/capex/nwc 可写单值或逐年列表
 情景按悲观、基准、乐观的顺序填，中间那个用于敏感性和压力测试；只有一个情景时就用它
@@ -87,10 +89,11 @@ def unit_shares(cfg):
 
 
 def first_period(cfg):
+    """返回 (首年现金流计入比例, 首年折现年数)。估值日落在财年末前几周时，首个预测财年可能在 13–15 个月后结束：现金流全额计入，折现按实际天数。"""
     days = (date.fromisoformat(cfg["first_fy_end"]) - date.fromisoformat(cfg["valuation_date"])).days
-    if not 0 < days <= 380:
-        raise ValueError("first_fy_end 应在 valuation_date 之后一年以内")
-    return min(days / 365, 1.0)
+    if not 0 < days <= 460:
+        raise ValueError("first_fy_end 应在 valuation_date 之后 15 个月以内；更远就把 base_revenue 换成下一个财年")
+    return min(days / 365, 1.0), days / 365
 
 
 def first_year(cfg):
@@ -147,7 +150,7 @@ def stress(cfg, p):
 
 def value(cfg, p):
     """返回两种终值法的每股价值和检查项。首年只计入剩余月份的现金流。"""
-    frac = first_period(cfg)
+    frac, t0 = first_period(cfg)
     rev, pv, da = cfg["base_revenue"], 0.0, da_path(cfg, p)
     for i, g in enumerate(p["growth"]):
         new = rev * (1 + g)
@@ -155,7 +158,7 @@ def value(cfg, p):
         # 亏损年度不计税盾
         nopat = ebit - max(ebit, 0) * p["tax"][i]
         fcf = nopat + new * (da[i] - p["capex"][i]) - (new - rev) * p["nwc"][i]
-        t = frac + i
+        t = t0 + i
         pv += fcf * (frac if i == 0 else 1) / (1 + p["wacc"]) ** t
         rev = new
     metric = {"nopat": nopat, "ebit": ebit, "ebitda": ebit + rev * da[-1], "revenue": rev}[cfg.get("exit_metric", "nopat")]
@@ -178,9 +181,11 @@ def shifted(p, key, d):
 
 
 def implied_growth(cfg, p, method):
-    """整个预测期每年同一增速时，要多少才等于现价；无解返回 None。"""
-    n = len(p["growth"])
-    f = lambda x: value(cfg, {**p, "growth": [x] * n})[method] - cfg["price"]
+    """预测期每年同一增速时，要多少才等于现价；无解返回 None。填了 implied_fix_years=k 就保留前 k 年的增速不动，只解之后的年份。"""
+    n, k = len(p["growth"]), int(cfg.get("implied_fix_years", 0))
+    if not 0 <= k < n:
+        raise ValueError("implied_fix_years 应小于预测年数")
+    f = lambda x: value(cfg, {**p, "growth": p["growth"][:k] + [x] * (n - k)})[method] - cfg["price"]
     lo, hi = -0.5, 2.0
     if f(lo) * f(hi) > 0:
         return None
@@ -269,9 +274,10 @@ def write_xlsx(cfg, results, path):
     put(ws, "A1", f"{cfg['name']} DCF（{cfg['currency']}，金额单位：{cfg['unit']}）", font=Font(bold=True, size=14))
     put(ws, "A2", "蓝字是输入，可以直接改；情景表和下方汇总会随公式更新。")
     common = [("估值日", cfg["valuation_date"], None), ("首个预测财年末", cfg["first_fy_end"], None),
-              ("首年计入比例", first_period(cfg), "0.000"), ("现价", cfg["price"], "0.00"),
+              ("首年计入比例", first_period(cfg)[0], "0.000"), ("现价", cfg["price"], "0.00"),
               ("基期收入", cfg["base_revenue"], "#,##0.0"), ("净债务", cfg["net_debt"], "#,##0.0"),
-              ("其他权益扣减", cfg.get("other_claims", 0), "#,##0.0"), ("稀释股数（已按汇率和 ADR 比例折算）" if "fx" in cfg or "ads_ratio" in cfg else "稀释股数", unit_shares(cfg), "#,##0.000")]
+              ("其他权益扣减", cfg.get("other_claims", 0), "#,##0.0"), ("稀释股数（已按汇率和 ADR 比例折算）" if "fx" in cfg or "ads_ratio" in cfg else "稀释股数", unit_shares(cfg), "#,##0.000"),
+              ("首年折现年数", first_period(cfg)[1], "0.000")]
     for i, (k, v, f) in enumerate(common, 4):
         put(ws, f"A{i}", k)
         put(ws, f"B{i}", v, f, inp)
@@ -314,7 +320,7 @@ def write_xlsx(cfg, results, path):
             put(t, f"{c}14", f"={c}13*{c}8", "#,##0.0")
             put(t, f"{c}15", f"={c}14-MAX({c}14,0)*{c}9", "#,##0.0")
             put(t, f"{c}16", f"={c}15+{c}13*({c}10-{c}11)-({c}13-{pr})*{c}12", "#,##0.0")
-            put(t, f"{c}17", "=汇总!$B$6" if i == 0 else f"={prev}17+1", "0.000")
+            put(t, f"{c}17", "=汇总!$B$12" if i == 0 else f"={prev}17+1", "0.000")
             put(t, f"{c}18", f"={c}16*{'汇总!$B$6' if i == 0 else 1}/(1+$B$1)^{c}17", "#,##0.0")
         e = L(n + 1)
         m = {"nopat": f"{e}15", "ebit": f"{e}14", "ebitda": f"({e}14+{e}13*{e}10)", "revenue": f"{e}13"}[cfg.get("exit_metric", "nopat")]
@@ -332,8 +338,13 @@ def write_xlsx(cfg, results, path):
             put(t, f"{c}25", f"={c}24/汇总!$B$11", "0.00", bold)
             put(t, f"{c}26", f"={c}22/{c}23", "0.0%")
         t.column_dimensions["A"].width = 22
+        peak = cfg["base_revenue"]
+        for g in p["growth"]:
+            peak = max(peak, peak * (1 + g))
+        # 终值（最大的数）约为末年收入的 20 倍以内；按字符数估列宽
+        width = max(12, int(len(f"{peak * 20:,.1f}") * 1.35) + 2)
         for j in range(2, max(n, len(hist) + n if hist else n) + 2):
-            t.column_dimensions[L(j)].width = 12
+            t.column_dimensions[L(j)].width = width
         t.freeze_panes = "B7"
         r = r0 + 1 + si
         put(ws, f"A{r}", name)
@@ -347,7 +358,8 @@ def write_xlsx(cfg, results, path):
         for c, method, tag in (("B", "perpetuity", "永续法"), ("C", "multiple", "倍数法")):
             x = implied_growth(cfg, p, method)
             put(ws, f"{c}{r}", f"{tag} " + ("无解" if x is None else f"{x:.1%}"))
-        put(ws, f"A{r}", f"{name}：现价隐含年增速")
+        k = int(cfg.get("implied_fix_years", 0))
+        put(ws, f"A{r}", f"{name}：现价隐含年增速" + (f"（前 {k} 年按情景，解之后各年）" if k else ""))
     r += 2
     put(ws, f"A{r}", f"单项影响（{results[len(results) // 2][0]}，每股）", font=bold)
     put(ws, f"B{r}", "永续法", font=bold)
@@ -386,7 +398,7 @@ def write_xlsx(cfg, results, path):
             r += 1
     ws.column_dimensions["A"].width = 34
     for c in "BCDEFGH":
-        ws.column_dimensions[c].width = 18
+        ws.column_dimensions[c].width = max(18, int(len(f"{cfg['base_revenue'] * 20:,.1f}") * 1.35) + 2)
     k = wb.create_sheet("输入")
     k["A1"] = "生成本文件用的输入。要改假设重跑脚本，把第 3 行起的内容存成 .json。直接改其他工作表的蓝字不会更新这里。"
     for line in json.dumps(cfg, ensure_ascii=False, indent=2).splitlines():

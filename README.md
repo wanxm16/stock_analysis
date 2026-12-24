@@ -128,7 +128,7 @@ bash scripts/selftest.sh
 
 - 位置：当前项目根目录的 `output/`，不按股票分子文件夹。
 - 命名：`<代码或简称>_基本面分析_<YYYY-MM-DD>.docx` 和 `<代码或简称>_估值模型_<YYYY-MM-DD>.xlsx`。
-- 文章：开篇公司介绍 → 一句话结论 → 总览表 → 七节正文（每节第一句给结论）→ 本文判断、催化剂时间表、会改变判断的信号。正文默认 3000–10000 字，面向非专业读者，术语首次出现要解释。
+- 文章：开篇公司介绍 → 一句话结论 → 总览表 → 七节正文（每节第一句给结论）→ 本文判断、催化剂时间表、会改变判断的信号。篇幅以内容完整为准，不设字数上限；面向非专业读者，术语首次出现要解释。
 - 工具：`python-docx` 写 Word，`matplotlib` 画图（两者和估值脚本一样通过 `uv run --no-project --with python-docx --with matplotlib python ...` 调用，不依赖系统 Python 里有没有装），`officecli validate` 校验、`officecli view <文件> issues` 查排版问题、`officecli view <文件> screenshot` 渲染。标题设 `keep_with_next` 防孤立页尾；图片插入前要打开看过，成稿后逐页截图复查（macOS 上为 HTML 渲染，分页是近似）。
 
 ## 核心规则（摘要）
