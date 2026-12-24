@@ -1,0 +1,111 @@
+# Stock Analysis
+
+用 5+2 分析法写完整的个股基本面分析文章：先做 5 步客观分析（行业、商业模式、管理层、财务、估值），再做 2 步主观判断（投资逻辑、投资风险）。交付一份 Word 文章和一份带公式的估值 Excel。
+
+## 如何使用
+
+直接在对话里提出需求即可，skill 会按 5+2 流程自动触发。例如：
+
+```
+分析一下微软
+用 5+2 分析法分析 NVDA
+深度研究腾讯（0700.HK），写成文章
+帮我分析贵州茅台 600519，重点看估值
+分析 Realty Income，我想知道现在贵不贵
+对 Moderna 做一份完整的基本面分析
+```
+
+可以附加要求，skill 会照办：
+
+- 指定字数、输出位置或格式："正文 2000 字以内" "输出到 ~/Desktop" "只要 Markdown 不要 Word"
+- 贴社交媒体观点让它核对："有人说 XX 的现金流是假的，帮我看看"
+- 指定关注点："重点看管理层和股权激励"
+
+分析结束后，回复里只给结论和最关键的假设，完整内容在 `output/` 里的 Word 和 Excel。
+
+**适用范围**：美股、港股、A 股和在美上市的外国公司（ADR）。
+
+**不触发的场景**：只问股价、单个指标、一条新闻、"这家公司做什么的"——直接回答即可。
+
+## 目录结构
+
+```
+stock-analysis/
+├── SKILL.md                  # 主流程：文章结构、公司特征判断、每步要查什么、各项规则、交稿前自查
+├── references/
+│   ├── data-sources.md         # 数据来源优先级、各市场对应的监管文件、币种与 ADR 换算
+│   ├── valuation.md            # 估值通用要求：选方法、关键假设表、同行倍数、SOTP、情景与敏感性、检查
+│   ├── valuation-dcf.md        # DCF 做法（一般公司）
+│   ├── valuation-financials.md # 超额收益模型做法（银行、保险、券商）
+│   ├── valuation-reit.md       # 收租类公司做法（NAV、P/AFFO、股利折现、每股增长拆解）
+│   └── valuation-rnpv.md       # 尚无收入公司做法（rNPV）
+└── scripts/
+    ├── fetch_expectations.py   # 取一致预期、预期修正、财报 EPS 对比与股价反应（yfinance）
+    ├── dcf.py                  # 通用 DCF
+    ├── excess_return.py        # 超额收益模型（银行、保险、券商）
+    ├── reit.py                 # 收租类公司（NAV、P/AFFO、股利折现）
+    ├── rnpv.py                 # 尚无收入公司的风险调整后现值
+    └── selftest.sh             # 用各脚本自带的示例输入跑一遍，确认能出 Excel 并通过校验
+```
+
+## 工作流程
+
+1. 确定标的，有歧义先问。
+2. 判断公司特征（见下表），定下财务指标和估值方法。
+3. 读 `references/data-sources.md`，取数。
+4. 读 `references/valuation.md` 和对应的方法文件，跑估值脚本。
+5. 画图、写文章。
+6. 按 SKILL.md 的"交稿前自查"逐条核对，再交付。
+
+## 公司特征 → 估值方法
+
+| 公司特征 | 主方法 | 脚本 |
+|---|---|---|
+| 成熟盈利公司（默认） | DCF + 同行倍数 | `dcf.py`，见 `valuation-dcf.md` |
+| 负债是经营工具（银行、保险、券商） | P/B 或 P/TBV、超额收益 | `excess_return.py`，见 `valuation-financials.md` |
+| 会计利润与现金收益脱节（REITs 等收租类） | NAV、P/AFFO、股利折现 | `reit.py`，见 `valuation-reit.md` |
+| 尚无收入（临床阶段药企等） | 风险调整后现值，标明置信度低 | `rnpv.py`，见 `valuation-rnpv.md` |
+| 周期股 / 高增长 / 亏损 / 多业务 / 近期大额并购 | 在上述基础上叠加规则 | 见 SKILL.md "动手前" |
+
+一家公司可以同时符合几条，规则叠加使用；冲突时取更保守的一条并在文中写明。
+
+## 脚本用法
+
+所有脚本通过 `uv run` 调用，不需要预装依赖。
+
+```bash
+# 市场预期（可一次传多个代码；港股 0700.HK，A 股 600519.SS / 000001.SZ）
+uv run --no-project --with yfinance --with lxml python scripts/fetch_expectations.py MSFT
+
+# 估值脚本：输入 JSON，输出带公式的 Excel
+uv run --no-project --with openpyxl python scripts/dcf.py 输入.json 输出.xlsx
+uv run --no-project --with openpyxl python scripts/excess_return.py 输入.json 输出.xlsx
+uv run --no-project --with openpyxl python scripts/reit.py 输入.json 输出.xlsx
+uv run --no-project --with openpyxl python scripts/rnpv.py 输入.json 输出.xlsx
+
+# 改过脚本后自测
+bash scripts/selftest.sh
+```
+
+每个估值脚本的输入 JSON 格式和字段说明写在脚本文件开头的 docstring 里。共同特点：
+
+- 支持悲观 / 基准 / 乐观多情景，按这个顺序填，中间那个用于敏感性和压力测试；情景内可覆盖折现率、永续增速等全局参数。
+- 自动做反推现价（隐含增速、隐含回报率、隐含资本化率或销售峰值）和敏感性表。
+- 股价与财报币种不同时填 `fx` 和 `price_currency`，ADR 填 `ads_ratio`，不手工换算。
+- 输入会原样存进 Excel 的"输入"工作表，改假设时从那里取回重跑。
+
+## 交付物
+
+- 位置：当前项目根目录的 `output/`，不按股票分子文件夹。
+- 命名：`<代码或简称>_5+2基本面分析_<YYYY-MM-DD>.docx` 和 `<代码或简称>_估值模型_<YYYY-MM-DD>.xlsx`。
+- 文章：开篇公司介绍 → 一句话结论 → 总览表 → 七节正文（每节第一句给结论）→ 本文判断及会改变判断的信号。正文默认 3000–10000 字，面向非专业读者，术语首次出现要解释。
+- 工具：`python-docx` 写 Word，`matplotlib` 画图（两者和估值脚本一样通过 `uv run --no-project --with python-docx --with matplotlib python ...` 调用，不依赖系统 Python 里有没有装），`officecli validate` 校验、`officecli view` 渲染。图片插入前要打开看过，成稿后逐页转成图片复查。
+
+## 核心规则（摘要）
+
+- **数据**：监管文件 > 行情工具 > yfinance > 媒体。会变的信息一律现查并标"数据截至"日期；查不到写"未查到"。所有计算用代码跑。
+- **计算**：分子分母期间匹配、口径匹配、币种匹配；写"因为 X"之前先单独改动 X 重算验证。
+- **来源**：进入总览表、估值或结论的数字都附链接；分清读过原文、只读摘要、第三方转述。
+- **判断**：结论不能强于证据，换一种合理方法结论就变的写成"取决于"；多种方法差距大时给区间；只说"按这些假设偏贵或偏便宜"，不给买卖建议；文末注明不构成投资建议。
+
+完整规则见 `SKILL.md`。

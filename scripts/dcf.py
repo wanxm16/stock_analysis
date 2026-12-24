@@ -1,0 +1,380 @@
+"""通用 DCF：情景、两种终值、反推现价、敏感性，并输出带公式的 Excel。
+
+用法: uv run --no-project --with openpyxl python dcf.py 输入.json 输出.xlsx
+不适用于银行、保险等以负债为经营工具的公司。
+
+输入示例（虚构公司；金额单位自定，但要全部一致，股数单位与金额单位对应）:
+{
+  "name": "示例公司", "currency": "USD", "unit": "百万",
+  "valuation_date": "2030-03-31", "first_fy_end": "2030-12-31",
+  "price": 50, "base_revenue": 1000, "net_debt": 200, "other_claims": 0, "shares": 100,
+  "wacc": 0.09, "terminal_growth": 0.025, "terminal_ronic": 0.15,
+  "exit_metric": "nopat",
+  "scenarios": {
+    "基准": {"growth": [0.08,0.06,0.05,0.04,0.03], "margin": [0.2,0.2,0.21,0.21,0.21],
+            "tax": 0.21, "da": 0.04, "capex": 0.05, "nwc": 0.1, "exit_multiple": 14}
+  },
+  "assumptions": [["末年利润率","21%","近 5 年中位数","历史区间 17%–23%"]]
+}
+base_revenue   首个预测年度之前那个完整财年的收入
+other_claims   少数股东权益 + 优先股 − 重大股权投资
+margin         营业利润率，口径自定（建议已扣股权激励）
+da/capex/nwc   折旧、资本开支占收入；营运资金占新增收入
+exit_metric    nopat | ebit | ebitda | revenue
+fx           可选，1 单位财报币种 = 多少股价币种；股价与财报币种不同时必填（同时写 price_currency）
+ads_ratio    可选，每份 ADR 代表的普通股数，默认 1
+useful_life   可选，设备折旧年限（整数）。填了就由资本开支自动推算折旧，此时不要再填 da
+capex_history 配合 useful_life，历年资本开支金额，如 {"2025": 40, "2026": 48}；要覆盖首个预测年之前的 useful_life 年
+first_year    可选，首个预测年的标签。默认取 first_fy_end 的年份；财年在 1 月 7 日以前结束时自动减一年（如 2028-01-01 结束的财年记为 2027）
+base_margin、base_da  可选，最近一期的营业利润率和折旧占收入，填了会算“新增折旧完全抵消不掉”的压力测试
+capex_floor   可选，“资本开支不回落”压力测试里的下限（占收入），默认取首个预测年的比例
+情景里可以覆盖 wacc、terminal_growth、terminal_ronic；tax/da/capex/nwc 可写单值或逐年列表
+情景按悲观、基准、乐观的顺序填，中间那个用于敏感性和压力测试；只有一个情景时就用它
+"""
+import json
+import sys
+from datetime import date
+
+KEYS = ("tax", "da", "capex", "nwc")
+METRICS = ("nopat", "ebit", "ebitda", "revenue")
+
+
+def prepare(cfg, sc):
+    n = len(sc["growth"])
+    p = {k: sc.get(k, cfg.get(k)) for k in ("wacc", "terminal_growth", "terminal_ronic")}
+    p.update(growth=list(sc["growth"]), margin=list(sc["margin"]), exit_multiple=sc["exit_multiple"])
+    for k in KEYS:
+        v = sc.get(k, cfg.get(k))
+        if k == "da" and "useful_life" in cfg:
+            if v is not None:
+                raise ValueError("useful_life 和 da 只能填一个")
+            v = 0  # 占位，由 da_path 按资本开支推算
+        if v is None:
+            raise ValueError(f"缺少 {k}")
+        p[k] = list(v) if isinstance(v, list) else [v] * n
+    for k in ("margin",) + KEYS:
+        if len(p[k]) != n:
+            raise ValueError(f"{k} 有 {len(p[k])} 项，应与 growth 的 {n} 项一致")
+    if p["wacc"] <= p["terminal_growth"]:
+        raise ValueError("折现率必须大于永续增速")
+    if p["terminal_ronic"] <= max(p["terminal_growth"], 0):
+        raise ValueError("terminal_ronic 必须大于永续增速，否则永续现金流不为正")
+    return p
+
+
+def unit_shares(cfg):
+    """把普通股数折算成“报价单位”数，使结果直接以股价币种、每股或每份 ADR 表示。"""
+    if cfg.get("price_currency", cfg["currency"]) != cfg["currency"] and "fx" not in cfg:
+        raise ValueError("股价币种与财报币种不同，必须填 fx")
+    fx, ratio = cfg.get("fx", 1), cfg.get("ads_ratio", 1)
+    if fx <= 0 or ratio <= 0:
+        raise ValueError("fx 和 ads_ratio 必须大于 0")
+    return cfg["shares"] / fx / ratio
+
+
+def first_period(cfg):
+    days = (date.fromisoformat(cfg["first_fy_end"]) - date.fromisoformat(cfg["valuation_date"])).days
+    if not 0 < days <= 380:
+        raise ValueError("first_fy_end 应在 valuation_date 之后一年以内")
+    return min(days / 365, 1.0)
+
+
+def first_year(cfg):
+    """首个预测年的标签。"""
+    if "first_year" in cfg:
+        return int(cfg["first_year"])
+    d = date.fromisoformat(cfg["first_fy_end"])
+    return d.year - 1 if d.month == 1 and d.day <= 7 else d.year
+
+
+def capex_years(cfg):
+    """自动推算折旧时需要的历史年份；没有启用则返回空列表。"""
+    if "useful_life" not in cfg:
+        return []
+    life = cfg["useful_life"]
+    if not isinstance(life, int) or life < 1:
+        raise ValueError("useful_life 应为正整数")
+    y0 = first_year(cfg)
+    years = list(range(y0 - life, y0))
+    lack = [y for y in years if str(y) not in cfg.get("capex_history", {})]
+    if lack:
+        raise ValueError(f"capex_history 缺少 {lack}")
+    return years
+
+
+def da_path(cfg, p):
+    """逐年折旧占收入。直线折旧，购入当年和最后一年各计半年。"""
+    hist = capex_years(cfg)
+    if not hist:
+        return p["da"]
+    life, rev = cfg["useful_life"], cfg["base_revenue"]
+    spend, out = [cfg["capex_history"][str(y)] for y in hist], []
+    for g, c in zip(p["growth"], p["capex"]):
+        rev *= 1 + g
+        spend.append(rev * c)
+        out.append((sum(spend[-life:]) - spend[-1] / 2 + spend[-life - 1] / 2) / life / rev)
+    return out
+
+
+def stress(cfg, p):
+    """折旧压力测试，返回 [(说明, 结果)]。收入路径不变。"""
+    if "useful_life" not in cfg:
+        return []
+    da, out = da_path(cfg, p), []
+    if "base_margin" in cfg and "base_da" in cfg:
+        m = [cfg["base_margin"] - (x - cfg["base_da"]) for x in da]
+        out.append((f"新增折旧完全抵消不掉（利润率最低 {min(m):.1%}）", value(cfg, {**p, "margin": m})))
+    floor = cfg.get("capex_floor", p["capex"][0])
+    q = {**p, "capex": [max(c, floor) for c in p["capex"]]}
+    q["margin"] = [m - (b - a) for m, a, b in zip(p["margin"], da, da_path(cfg, q))]
+    out.append((f"资本开支不低于收入的 {floor:.1%}，多出的折旧由利润承担", value(cfg, q)))
+    return out
+
+
+def value(cfg, p):
+    """返回两种终值法的每股价值和检查项。首年只计入剩余月份的现金流。"""
+    frac = first_period(cfg)
+    rev, pv, da = cfg["base_revenue"], 0.0, da_path(cfg, p)
+    for i, g in enumerate(p["growth"]):
+        new = rev * (1 + g)
+        ebit = new * p["margin"][i]
+        # 亏损年度不计税盾
+        nopat = ebit - max(ebit, 0) * p["tax"][i]
+        fcf = nopat + new * (da[i] - p["capex"][i]) - (new - rev) * p["nwc"][i]
+        t = frac + i
+        pv += fcf * (frac if i == 0 else 1) / (1 + p["wacc"]) ** t
+        rev = new
+    metric = {"nopat": nopat, "ebit": ebit, "ebitda": ebit + rev * da[-1], "revenue": rev}[cfg.get("exit_metric", "nopat")]
+    w, g = p["wacc"], p["terminal_growth"]
+    tv = {"perpetuity": nopat * (1 + g) * (1 - g / p["terminal_ronic"]) / (w - g),
+          "multiple": metric * p["exit_multiple"]}
+    disc = (1 + w) ** t
+    out = {"revenue_end": rev, "implied_multiple": tv["perpetuity"] / metric if metric > 0 else None}
+    for k, x in tv.items():
+        ev = pv + x / disc
+        out[k] = (ev - cfg["net_debt"] - cfg.get("other_claims", 0)) / unit_shares(cfg)
+        out[k + "_tv_share"] = x / disc / ev if ev > 0 else None
+    return out
+
+
+def shifted(p, key, d):
+    q = dict(p)
+    q[key] = [x + d for x in p[key]] if isinstance(p[key], list) else p[key] + d
+    return q
+
+
+def implied_growth(cfg, p, method):
+    """整个预测期每年同一增速时，要多少才等于现价；无解返回 None。"""
+    n = len(p["growth"])
+    f = lambda x: value(cfg, {**p, "growth": [x] * n})[method] - cfg["price"]
+    lo, hi = -0.5, 2.0
+    if f(lo) * f(hi) > 0:
+        return None
+    up = f(hi) > 0
+    for _ in range(100):
+        mid = (lo + hi) / 2
+        if (f(mid) > 0) == up:
+            hi = mid
+        else:
+            lo = mid
+    return mid
+
+
+SHOCKS = [("每年增速 +2 个百分点", "growth", .02), ("每年利润率 +2 个百分点", "margin", .02),
+          ("折现率 −1 个百分点", "wacc", -.01), ("永续增速 +0.5 个百分点", "terminal_growth", .005),
+          ("退出倍数 +10%", "exit_multiple", None)]
+
+
+def sensitivity(cfg, p):
+    base, rows = value(cfg, p), []
+    for label, key, d in SHOCKS:
+        q = shifted(p, key, p[key] * .1 if d is None else d)
+        if q["wacc"] <= q["terminal_growth"] or q["terminal_ronic"] <= q["terminal_growth"]:
+            continue
+        v = value(cfg, q)
+        rows.append((label, v["perpetuity"] - base["perpetuity"], v["multiple"] - base["multiple"]))
+    return sorted(rows, key=lambda r: -max(abs(r[1]), abs(r[2])))
+
+
+def warnings(name, p, v):
+    w, gap = [], None
+    if v["perpetuity"] > 0:
+        gap = v["multiple"] / v["perpetuity"] - 1
+    if gap is None or abs(gap) > .3:
+        w.append("两种终值法相差超过 30%" if gap is not None else "永续法每股价值不为正")
+    if p["growth"][-1] - p["terminal_growth"] > .03:
+        w.append(f"末年增速 {p['growth'][-1]:.1%} 仍明显高于永续增速，考虑延长预测期")
+    if v["implied_multiple"] and p["exit_multiple"] > v["implied_multiple"] * 1.3:
+        w.append(f"退出倍数 {p['exit_multiple']} 高于永续法隐含的 {v['implied_multiple']:.1f}，需要说明依据")
+    if (v["perpetuity_tv_share"] or 0) > .8 or (v["multiple_tv_share"] or 0) > .8:
+        w.append("终值占比超过 80%")
+    return [f"{name}: {x}" for x in w]
+
+
+def write_xlsx(cfg, results, path):
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+    from openpyxl.utils import get_column_letter as L
+    wb, bold, inp = Workbook(), Font(bold=True), Font(color="0000FF")
+    head = PatternFill("solid", fgColor="EAF1FB")
+    ws = wb.active
+    ws.title = "汇总"
+
+    def put(s, cell, v, fmt=None, font=None):
+        c = s[cell]
+        c.value = v
+        if fmt:
+            c.number_format = fmt
+        if font:
+            c.font = font
+
+    put(ws, "A1", f"{cfg['name']} DCF（{cfg['currency']}，金额单位：{cfg['unit']}）", font=Font(bold=True, size=14))
+    put(ws, "A2", "蓝字是输入，可以直接改；情景表和下方汇总会随公式更新。")
+    common = [("估值日", cfg["valuation_date"], None), ("首个预测财年末", cfg["first_fy_end"], None),
+              ("首年计入比例", first_period(cfg), "0.000"), ("现价", cfg["price"], "0.00"),
+              ("基期收入", cfg["base_revenue"], "#,##0.0"), ("净债务", cfg["net_debt"], "#,##0.0"),
+              ("其他权益扣减", cfg.get("other_claims", 0), "#,##0.0"), ("稀释股数（已按汇率和 ADR 比例折算）" if "fx" in cfg or "ads_ratio" in cfg else "稀释股数", unit_shares(cfg), "#,##0.000")]
+    for i, (k, v, f) in enumerate(common, 4):
+        put(ws, f"A{i}", k)
+        put(ws, f"B{i}", v, f, inp)
+    r0 = 14
+    for j, h in enumerate(["情景", "永续法每股", "倍数法每股", "永续法对现价", "倍数法对现价", "永续法终值占比", "倍数法终值占比", "永续法隐含倍数"], 1):
+        put(ws, f"{L(j)}{r0}", h, font=bold)
+        ws[f"{L(j)}{r0}"].fill = head
+    for si, (name, p, v) in enumerate(results):
+        t = wb.create_sheet(name[:31])
+        q = f"'{t.title}'!"
+        n = len(p["growth"])
+        for i, (k, key) in enumerate([("折现率", "wacc"), ("永续增速", "terminal_growth"), ("新增资本回报率", "terminal_ronic"), ("退出倍数", "exit_multiple")], 1):
+            put(t, f"A{i}", k)
+            put(t, f"B{i}", p[key], "0.0" if key == "exit_multiple" else "0.0%", inp)
+        labels = ["预测年", "收入增速", "营业利润率", "税率", "折旧/收入", "资本开支/收入", "营运资金/新增收入",
+                  "收入", "营业利润", "税后营业利润", "自由现金流", "折现年数", "现值"]
+        for i, k in enumerate(labels, 6):
+            put(t, f"A{i}", k, font=bold if i == 6 else None)
+        y0 = first_year(cfg)
+        hist = capex_years(cfg)
+        if hist:
+            life = cfg["useful_life"]
+            put(t, "A28", f"历年资本开支（折旧按 {life} 年直线推算，改年限需重跑）", font=bold)
+            for i, y in enumerate(hist):
+                put(t, f"{L(i + 2)}28", y, font=bold)
+                put(t, f"{L(i + 2)}29", cfg["capex_history"][str(y)], "#,##0.0", inp)
+            put(t, "A29", "金额")
+            spend = [f"{L(i + 2)}29" for i in range(life)] + [f"{L(i + 2)}13*{L(i + 2)}11" for i in range(n)]
+        for i in range(n):
+            c, prev = L(i + 2), L(i + 1)
+            put(t, f"{c}6", y0 + i, font=bold)
+            for r, key in zip(range(7, 13), ("growth", "margin") + KEYS):
+                put(t, f"{c}{r}", p[key][i], "0.0%", inp)
+            if hist:
+                k = life + i
+                full = "".join("+" + x for x in spend[k - life + 1:k])
+                put(t, f"{c}10", f"=(({spend[k]}+{spend[k - life]})/2{full})/{life}/{c}13", "0.0%")
+            pr = "汇总!$B$8" if i == 0 else f"{prev}13"
+            put(t, f"{c}13", f"={pr}*(1+{c}7)", "#,##0.0")
+            put(t, f"{c}14", f"={c}13*{c}8", "#,##0.0")
+            put(t, f"{c}15", f"={c}14-MAX({c}14,0)*{c}9", "#,##0.0")
+            put(t, f"{c}16", f"={c}15+{c}13*({c}10-{c}11)-({c}13-{pr})*{c}12", "#,##0.0")
+            put(t, f"{c}17", "=汇总!$B$6" if i == 0 else f"={prev}17+1", "0.000")
+            put(t, f"{c}18", f"={c}16*{'汇总!$B$6' if i == 0 else 1}/(1+$B$1)^{c}17", "#,##0.0")
+        e = L(n + 1)
+        m = {"nopat": f"{e}15", "ebit": f"{e}14", "ebitda": f"({e}14+{e}13*{e}10)", "revenue": f"{e}13"}[cfg.get("exit_metric", "nopat")]
+        put(t, "A20", "终值方法", font=bold)
+        put(t, "B20", "永续法", font=bold)
+        put(t, "C20", "倍数法", font=bold)
+        for i, k in enumerate(["终值", "终值现值", "企业价值", "股权价值", "每股价值", "终值占比"], 21):
+            put(t, f"A{i}", k)
+        put(t, "B21", f"={e}15*(1+B2)*(1-B2/B3)/(B1-B2)", "#,##0.0")
+        put(t, "C21", f"={m}*B4", "#,##0.0")
+        for c in "BC":
+            put(t, f"{c}22", f"={c}21/(1+$B$1)^{e}17", "#,##0.0")
+            put(t, f"{c}23", f"=SUM(B18:{e}18)+{c}22", "#,##0.0")
+            put(t, f"{c}24", f"={c}23-汇总!$B$9-汇总!$B$10", "#,##0.0")
+            put(t, f"{c}25", f"={c}24/汇总!$B$11", "0.00", bold)
+            put(t, f"{c}26", f"={c}22/{c}23", "0.0%")
+        t.column_dimensions["A"].width = 22
+        for j in range(2, max(n, len(hist) + n if hist else n) + 2):
+            t.column_dimensions[L(j)].width = 12
+        t.freeze_panes = "B7"
+        r = r0 + 1 + si
+        put(ws, f"A{r}", name)
+        for c, f, fmt in (("B", f"={q}B25", "0.00"), ("C", f"={q}C25", "0.00"), ("D", f"=B{r}/$B$7-1", "0%"), ("E", f"=C{r}/$B$7-1", "0%"),
+                          ("F", f"={q}B26", "0%"), ("G", f"={q}C26", "0%"), ("H", f"={q}B21/({m.replace(e, q + e)})", "0.0")):
+            put(ws, f"{c}{r}", f, fmt)
+    r = r0 + len(results) + 3
+    put(ws, f"A{r}", "以下由脚本算出，改输入后要重跑脚本才会更新", font=bold)
+    for name, p, v in results:
+        r += 1
+        for c, method, tag in (("B", "perpetuity", "永续法"), ("C", "multiple", "倍数法")):
+            x = implied_growth(cfg, p, method)
+            put(ws, f"{c}{r}", f"{tag} " + ("无解" if x is None else f"{x:.1%}"))
+        put(ws, f"A{r}", f"{name}：现价隐含年增速")
+    r += 2
+    put(ws, f"A{r}", f"单项影响（{results[len(results) // 2][0]}，每股）", font=bold)
+    put(ws, f"B{r}", "永续法", font=bold)
+    put(ws, f"C{r}", "倍数法", font=bold)
+    for row in sensitivity(cfg, results[len(results) // 2][1]):
+        r += 1
+        for c, x in zip("ABC", row):
+            put(ws, f"{c}{r}", x, None if c == "A" else "+0.00;-0.00;0.00")
+    tests = stress(cfg, results[len(results) // 2][1])
+    if tests:
+        r += 2
+        put(ws, f"A{r}", f"折旧压力测试（{results[len(results) // 2][0]}，每股）", font=bold)
+        put(ws, f"B{r}", "永续法", font=bold)
+        put(ws, f"C{r}", "倍数法", font=bold)
+        for label, v in tests:
+            r += 1
+            put(ws, f"A{r}", label)
+            put(ws, f"B{r}", v["perpetuity"], "0.00")
+            put(ws, f"C{r}", v["multiple"], "0.00")
+    if cfg.get("assumptions"):
+        r += 2
+        for row in [["假设", "取值", "依据", "历史或同行参照"]] + cfg["assumptions"]:
+            for j, x in enumerate(row, 1):
+                put(ws, f"{L(j)}{r}", x, font=bold if row[0] == "假设" else None)
+            r += 1
+    ws.column_dimensions["A"].width = 34
+    for c in "BCDEFGH":
+        ws.column_dimensions[c].width = 18
+    k = wb.create_sheet("输入")
+    k["A1"] = "生成本文件用的输入。要改假设重跑脚本，把第 3 行起的内容存成 .json。直接改其他工作表的蓝字不会更新这里。"
+    for line in json.dumps(cfg, ensure_ascii=False, indent=2).splitlines():
+        k.cell(k.max_row + (2 if k.max_row == 1 else 1), 1, line)
+    k.column_dimensions["A"].width = 100
+    wb.save(path)
+
+
+def main(src, dst):
+    cfg = json.load(open(src, encoding="utf-8"))
+    if cfg.get("exit_metric", "nopat") not in METRICS:
+        raise ValueError(f"exit_metric 应为 {METRICS} 之一")
+    results = []
+    for name, sc in cfg["scenarios"].items():
+        p = prepare(cfg, sc)
+        results.append((name, p, value(cfg, p)))
+    for name, p, v in results:
+        g = [implied_growth(cfg, p, m) for m in ("perpetuity", "multiple")]
+        print(f"{name}: 永续法 {v['perpetuity']:.2f}｜倍数法 {v['multiple']:.2f}｜现价 {cfg['price']}｜现价隐含年增速 "
+              + " / ".join("无解" if x is None else f"{x:.1%}" for x in g))
+    mid = results[len(results) // 2]
+    print(f"单项影响（{mid[0]}，永续法 / 倍数法）")
+    for label, a, b in sensitivity(cfg, mid[1]):
+        print(f"  {label}: {a:+.2f} / {b:+.2f}")
+    if "useful_life" in cfg:
+        for name, p, _ in results:
+            print(f"{name} 折旧占收入: " + " ".join(f"{x:.1%}" for x in da_path(cfg, p)))
+        for label, v in stress(cfg, mid[1]):
+            print(f"压力测试（{mid[0]}）{label}: 永续法 {v['perpetuity']:.2f}｜倍数法 {v['multiple']:.2f}")
+    for name, p, v in results:
+        for w in warnings(name, p, v):
+            print("注意 " + w)
+    write_xlsx(cfg, results, dst)
+    print("已写入", dst)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    main(sys.argv[1], sys.argv[2])
