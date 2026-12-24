@@ -112,4 +112,4 @@ bash scripts/selftest.sh
 
 ## License
 
-MIT，见 `LICENSE`。估值部分方法参考 [himself65/finance-skills](https://github.com/himself65/finance-skills)（MIT）的 company-valuation。
+MIT，见 `LICENSE`。

@@ -1,7 +1,5 @@
 # 估值做法
 
-部分方法参考 himself65/finance-skills（MIT）的 company-valuation，按本 skill 的规则改写。
-
 ## 1. 选方法
 
 先按 SKILL.md 的公司特征表选主方法，读对应的方法文件，再用第二种方法交叉核对。两种方法的结果分开列出，解释差距从哪来；结论按两个结果的区间写。
