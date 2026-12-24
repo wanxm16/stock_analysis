@@ -30,6 +30,16 @@ PARAMS = ("cost_of_equity", "book_growth", "terminal_growth", "persistence")
 METHODS = (("perpetuity", "永续法"), ("fade", "消退法"))
 
 
+ASSUMPTION_HEADERS = {4: ["假设", "取值", "依据", "历史或同行参照"], 6: ["假设", "口径或判断", "本文取值", "依据", "另一种合理取法", "每股变化"]}
+
+
+def assumption_header(rows):
+    n = max(len(r) for r in rows)
+    if n not in ASSUMPTION_HEADERS:
+        raise ValueError("assumptions 每行应为 4 列或 6 列")
+    return ASSUMPTION_HEADERS[n]
+
+
 def prepare(cfg, sc):
     p = {k: sc.get(k, cfg.get(k)) for k in PARAMS}
     missing = [k for k, v in p.items() if v is None]
@@ -154,7 +164,7 @@ def write_xlsx(cfg, results, path):
         r += 1
     if cfg.get("assumptions"):
         r += 1
-        for row in [["假设", "取值", "依据", "历史或同行参照"]] + cfg["assumptions"]:
+        for row in [assumption_header(cfg["assumptions"])] + cfg["assumptions"]:
             for j, x in enumerate(row, 1):
                 ws.cell(r, j, x)
             r += 1
@@ -185,6 +195,9 @@ def main(src, dst):
     for name, p, v in results:
         for w in warnings(name, p, v):
             print("注意 " + w)
+    for k, x in (("cost_of_equity", "股权成本"), ("terminal_growth", "永续增速")):
+        if len({p[k] for _, p, _ in results}) > 1:
+            print(f"注意 {x}在各情景间不同，风险可能算了两次；默认只让回报率变，{x}放进敏感性表")
     write_xlsx(cfg, results, dst)
     print("已写入", dst)
 

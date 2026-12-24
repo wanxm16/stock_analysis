@@ -15,9 +15,25 @@ json.loads(cfg)
 open(sys.argv[2], "w", encoding="utf-8").write(cfg)
 EOF
   echo "== $f"
-  uv run --no-project --with openpyxl python "$f.py" "$tmp/$f.json" "$tmp/$f.xlsx" | head -3
+  uv run --no-project --with openpyxl python "$f.py" "$tmp/$f.json" "$tmp/$f.xlsx" | head -20
   if command -v officecli >/dev/null; then
     officecli validate "$tmp/$f.xlsx" | tail -1
   fi
 done
+echo "== add_checks"
+python3 - add_checks.py "$tmp/checks.json" <<'EOF'
+import re, sys
+doc = open(sys.argv[1], encoding="utf-8").read().split('"""')[1]
+open(sys.argv[2], "w", encoding="utf-8").write(re.search(r"\[\n.*\n\]", doc, re.S).group(0))
+EOF
+uv run --no-project --with openpyxl python add_checks.py "$tmp/checks.json" "$tmp/dcf.xlsx"
+if command -v officecli >/dev/null; then
+  officecli validate "$tmp/dcf.xlsx" | tail -1
+fi
+
+echo "== beta（只测算法，不联网）"
+python3 -c "
+from beta import ols, blume
+b, se, r2 = ols([1, 2, 3, 4], [3, 5, 7, 9])
+assert abs(b - 2) < 1e-9 and se < 1e-6 and abs(r2 - 1) < 1e-9 and abs(blume(2) - 1.67) < 1e-9"
 echo "全部通过"

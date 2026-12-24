@@ -38,13 +38,16 @@ stock-analysis/
 │   ├── valuation-dcf.md        # DCF 做法（一般公司）
 │   ├── valuation-financials.md # 超额收益模型做法（银行、保险、券商）
 │   ├── valuation-reit.md       # 收租类公司做法（NAV、P/AFFO、股利折现、每股增长拆解）
-│   └── valuation-rnpv.md       # 尚无收入公司做法（rNPV）
+│   ├── valuation-rnpv.md       # 尚无收入公司做法（rNPV）
+│   └── fact-check.md           # 事实核查：七类易错点、核对方法、记录格式
 └── scripts/
     ├── fetch_expectations.py   # 取一致预期、预期修正、财报 EPS 对比与股价反应（yfinance）
+    ├── beta.py                 # 按固定口径算 Beta（5 年周度回归 + Blume 调整）
     ├── dcf.py                  # 通用 DCF
     ├── excess_return.py        # 超额收益模型（银行、保险、券商）
     ├── reit.py                 # 收租类公司（NAV、P/AFFO、股利折现）
     ├── rnpv.py                 # 尚无收入公司的风险调整后现值
+    ├── add_checks.py           # 把事实核查记录写进估值 Excel 的“核查”工作表
     └── selftest.sh             # 用各脚本自带的示例输入跑一遍，确认能出 Excel 并通过校验
 ```
 
@@ -55,7 +58,8 @@ stock-analysis/
 3. 读 `references/data-sources.md`，取数。
 4. 读 `references/valuation.md` 和对应的方法文件，跑估值脚本。
 5. 画图、写文章。
-6. 按 SKILL.md 的"交稿前自查"逐条核对，再交付。
+6. 事实核查：按 `references/fact-check.md` 回到原始文件逐条核对，记录写进 Excel。
+7. 按 SKILL.md 的"交稿前自查"逐条核对，再交付。
 
 ## 文章覆盖什么
 
@@ -67,7 +71,7 @@ stock-analysis/
 | 2. 商业模式 | 怎么赚钱，未来靠什么增长 | 收入构成、定价与合同、渠道地区、客户指标、单位经济（有口径时）、护城河类型与证据；增长来源单独成段：量、价、新产品、新市场、老客户扩张 |
 | 3. 管理层 | 谁在掌舵，钱花得怎么样 | 背景与变动、投票权、薪酬挂钩指标、指引兑现记录（≥4 季）、资本配置记录（回购均价、并购事后回报、增发）、诚信记录 |
 | 4. 财务 | 赚钱是否真实可持续 | 收入利润率趋势图、GAAP vs 调整后、FCF/OCF 比、负债与利息覆盖、股权激励稀释、经营杠杆、ROIC、市场预期对比与预期修正 |
-| 5. 估值 | 现在贵不贵 | 同行倍数、三情景、两种终值法、关键假设表、反推现价隐含增速、敏感性表，随文交付 Excel |
+| 5. 估值 | 现在贵不贵 | 同行倍数、三情景、两种终值法、关键假设表（含默认口径、另一种取法、每股差多少）、反推现价隐含增速、敏感性表，随文交付 Excel |
 | 6. 投资逻辑 | 看多的理由 | 3–5 条，每条带数据和验证它的下一个催化剂 |
 | 7. 投资风险 | 看空的理由 | 最大风险放第一，每条写明伤到哪个估值假设 |
 
@@ -95,11 +99,17 @@ stock-analysis/
 # 市场预期（可一次传多个代码；港股 0700.HK，A 股 600519.SS / 000001.SZ）
 uv run --no-project --with yfinance --with lxml python scripts/fetch_expectations.py MSFT
 
+# Beta（可另填指数和截止日）
+uv run --no-project --with yfinance --with lxml python scripts/beta.py MSFT
+
 # 估值脚本：输入 JSON，输出带公式的 Excel
 uv run --no-project --with openpyxl python scripts/dcf.py 输入.json 输出.xlsx
 uv run --no-project --with openpyxl python scripts/excess_return.py 输入.json 输出.xlsx
 uv run --no-project --with openpyxl python scripts/reit.py 输入.json 输出.xlsx
 uv run --no-project --with openpyxl python scripts/rnpv.py 输入.json 输出.xlsx
+
+# 核查记录写进估值 Excel（在最后一次跑估值脚本之后）
+uv run --no-project --with openpyxl python scripts/add_checks.py 核查.json 估值.xlsx
 
 # 改过脚本后自测
 bash scripts/selftest.sh
@@ -107,7 +117,7 @@ bash scripts/selftest.sh
 
 每个估值脚本的输入 JSON 格式和字段说明写在脚本文件开头的 docstring 里。共同特点：
 
-- `dcf.py`、`excess_return.py`、`reit.py` 支持悲观 / 基准 / 乐观多情景，按这个顺序填，中间那个用于敏感性和压力测试；情景内可覆盖折现率、永续增速等全局参数。`rnpv.py` 用"成功率 × 销售峰值"二维表代替情景。
+- `dcf.py`、`excess_return.py`、`reit.py` 支持悲观 / 基准 / 乐观多情景，按这个顺序填，中间那个用于敏感性和压力测试；折现率和永续增速默认各情景相同，不同时会给出警告。`dcf.py` 可填 `alternatives`，换一种取法重算每股价值。`rnpv.py` 用"成功率 × 销售峰值"二维表代替情景。
 - 自动做反推现价（隐含增速、隐含回报率、隐含资本化率或销售峰值）和敏感性表，并对常见问题给出警告（终值占比过高、两种终值法差距大、末年增速未收敛等）。
 - `dcf.py` 的年份标签默认取财年结束年份；财年在 1 月初结束（如 1 月 1 日）时自动减一年，也可用 `first_year` 指定。
 - 股价与财报币种不同时填 `fx` 和 `price_currency`，ADR 填 `ads_ratio`，不手工换算。
@@ -124,6 +134,8 @@ bash scripts/selftest.sh
 
 - **数据**：监管文件 > 行情工具 > yfinance > 媒体。会变的信息一律现查并标"数据截至"日期；查不到写"未查到"。所有计算用代码跑。
 - **计算**：分子分母期间匹配、口径匹配、币种匹配；写"因为 X"之前先单独改动 X 重算验证。
+- **口径与判断**：计算口径用固定默认值，未来判断要列出另一种合理取值和每股变化。
+- **核查**：初稿写完后重新打开原文逐条对，未能核实的在正文标出。
 - **来源**：进入总览表、估值或结论的数字都附链接；分清读过原文、只读摘要、第三方转述。
 - **判断**：结论不能强于证据，换一种合理方法结论就变的写成"取决于"；多种方法差距大时给区间；只说"按这些假设偏贵或偏便宜"，不给买卖建议；文末注明不构成投资建议。
 

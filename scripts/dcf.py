@@ -14,7 +14,9 @@
     "基准": {"growth": [0.08,0.06,0.05,0.04,0.03], "margin": [0.2,0.2,0.21,0.21,0.21],
             "tax": 0.21, "da": 0.04, "capex": 0.05, "nwc": 0.1, "exit_multiple": 14}
   },
-  "assumptions": [["末年利润率","21%","近 5 年中位数","历史区间 17%–23%"]]
+  "alternatives": [{"name": "Beta 不做调整", "set": {"wacc": 0.1}}, {"name": "末年利润率回到十年中位数", "set": {"margin": [0.2,0.195,0.19,0.185,0.18]}}],
+  "assumptions": [["末年利润率","判断","21%","近 5 年中位数","回到十年中位数 18%","−3.2 / −3.4"],
+                  ["Beta","口径","1.05（5 年周度，Blume 调整）","scripts/beta.py","不做调整 1.08","−0.9 / −0.3"]]
 }
 base_revenue   首个预测年度之前那个完整财年的收入
 other_claims   少数股东权益 + 优先股 − 重大股权投资
@@ -28,6 +30,8 @@ capex_history 配合 useful_life，历年资本开支金额，如 {"2025": 40, "
 first_year    可选，首个预测年的标签。默认取 first_fy_end 的年份；财年在 1 月 7 日以前结束时自动减一年（如 2028-01-01 结束的财年记为 2027）
 base_margin、base_da  可选，最近一期的营业利润率和折旧占收入，填了会算“新增折旧完全抵消不掉”的压力测试
 capex_floor   可选，“资本开支不回落”压力测试里的下限（占收入），默认取首个预测年的比例
+assumptions   每行 4 列（假设｜取值｜依据｜参照）或 6 列（假设｜口径或判断｜本文取值｜依据｜另一种合理取法｜每股变化）；每股变化从 alternatives 的输出抄
+alternatives  可选，换一种取法重算基准情景，每条写 name 和 set；set 可改情景里的任何一项，以及 net_debt、other_claims、shares、base_revenue
 情景里可以覆盖 wacc、terminal_growth、terminal_ronic；tax/da/capex/nwc 可写单值或逐年列表
 情景按悲观、基准、乐观的顺序填，中间那个用于敏感性和压力测试；只有一个情景时就用它
 """
@@ -37,6 +41,16 @@ from datetime import date
 
 KEYS = ("tax", "da", "capex", "nwc")
 METRICS = ("nopat", "ebit", "ebitda", "revenue")
+
+
+ASSUMPTION_HEADERS = {4: ["假设", "取值", "依据", "历史或同行参照"], 6: ["假设", "口径或判断", "本文取值", "依据", "另一种合理取法", "每股变化"]}
+
+
+def assumption_header(rows):
+    n = max(len(r) for r in rows)
+    if n not in ASSUMPTION_HEADERS:
+        raise ValueError("assumptions 每行应为 4 列或 6 列")
+    return ASSUMPTION_HEADERS[n]
 
 
 def prepare(cfg, sc):
@@ -196,6 +210,30 @@ def sensitivity(cfg, p):
     return sorted(rows, key=lambda r: -max(abs(r[1]), abs(r[2])))
 
 
+ALT_TOP = ("net_debt", "other_claims", "shares", "base_revenue")
+ALT_SC = ("growth", "margin", "exit_multiple", "wacc", "terminal_growth", "terminal_ronic") + KEYS
+
+
+def alternatives(cfg):
+    """换一种取法重算中间情景，返回 [(说明, 结果)]。"""
+    scs, out = list(cfg["scenarios"].values()), []
+    for a in cfg.get("alternatives", []):
+        bad = [k for k in a["set"] if k not in ALT_TOP + ALT_SC]
+        if bad:
+            raise ValueError(f"alternatives「{a['name']}」不认识 {bad}")
+        c = {**cfg, **{k: x for k, x in a["set"].items() if k in ALT_TOP}}
+        sc = {**scs[len(scs) // 2], **{k: x for k, x in a["set"].items() if k in ALT_SC}}
+        out.append((a["name"], value(c, prepare(c, sc))))
+    return out
+
+
+def same_across(results):
+    """折现率和永续增速在各情景间应相同，否则风险算了两次。"""
+    names = {"wacc": "折现率", "terminal_growth": "永续增速"}
+    return [f"{x}在各情景间不同，风险可能算了两次；默认只让现金流变，{x}放进敏感性表" for k, x in names.items()
+            if len({p[k] for _, p, _ in results}) > 1]
+
+
 def warnings(name, p, v):
     w, gap = [], None
     if v["perpetuity"] > 0:
@@ -329,9 +367,20 @@ def write_xlsx(cfg, results, path):
             put(ws, f"A{r}", label)
             put(ws, f"B{r}", v["perpetuity"], "0.00")
             put(ws, f"C{r}", v["multiple"], "0.00")
+    alts, mid = alternatives(cfg), results[len(results) // 2]
+    if alts:
+        r += 2
+        for c, x in zip("ABCDE", (f"换一种取法（{mid[0]}，每股）", "永续法", "倍数法", "永续法变化", "倍数法变化")):
+            put(ws, f"{c}{r}", x, font=bold)
+        for label, v in [("本文取法", mid[2])] + alts:
+            r += 1
+            put(ws, f"A{r}", label)
+            for c, d, k in (("B", "D", "perpetuity"), ("C", "E", "multiple")):
+                put(ws, f"{c}{r}", v[k], "0.00")
+                put(ws, f"{d}{r}", v[k] - mid[2][k], "+0.00;-0.00;0.00")
     if cfg.get("assumptions"):
         r += 2
-        for row in [["假设", "取值", "依据", "历史或同行参照"]] + cfg["assumptions"]:
+        for row in [assumption_header(cfg["assumptions"])] + cfg["assumptions"]:
             for j, x in enumerate(row, 1):
                 put(ws, f"{L(j)}{r}", x, font=bold if row[0] == "假设" else None)
             r += 1
@@ -367,6 +416,10 @@ def main(src, dst):
             print(f"{name} 折旧占收入: " + " ".join(f"{x:.1%}" for x in da_path(cfg, p)))
         for label, v in stress(cfg, mid[1]):
             print(f"压力测试（{mid[0]}）{label}: 永续法 {v['perpetuity']:.2f}｜倍数法 {v['multiple']:.2f}")
+    for label, v in alternatives(cfg):
+        print(f"换一种取法（{mid[0]}）{label}: 永续法 {v['perpetuity']:.2f}（{v['perpetuity'] - mid[2]['perpetuity']:+.2f}）｜倍数法 {v['multiple']:.2f}（{v['multiple'] - mid[2]['multiple']:+.2f}）")
+    for w in same_across(results):
+        print("注意 " + w)
     for name, p, v in results:
         for w in warnings(name, p, v):
             print("注意 " + w)

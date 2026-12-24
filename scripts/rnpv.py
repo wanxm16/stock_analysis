@@ -30,6 +30,16 @@ import json
 import sys
 
 
+ASSUMPTION_HEADERS = {4: ["假设", "取值", "依据", "历史或同行参照"], 6: ["假设", "口径或判断", "本文取值", "依据", "另一种合理取法", "每股变化"]}
+
+
+def assumption_header(rows):
+    n = max(len(r) for r in rows)
+    if n not in ASSUMPTION_HEADERS:
+        raise ValueError("assumptions 每行应为 4 列或 6 列")
+    return ASSUMPTION_HEADERS[n]
+
+
 def at(xs, i):
     return xs[min(i, len(xs) - 1)]
 
@@ -196,7 +206,7 @@ def write_xlsx(c, path_, notes, table):
             w.cell(r, j, x).number_format = "0.0" if j > 1 else "#,##0"
     if c.get("assumptions"):
         r += 1
-        for row in [["假设", "取值", "依据", "参照"]] + c["assumptions"]:
+        for row in [assumption_header(c["assumptions"])] + c["assumptions"]:
             r += 1
             for j, x in enumerate(row, 1):
                 w.cell(r, j, x)
