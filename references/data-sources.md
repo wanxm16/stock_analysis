@@ -3,7 +3,7 @@
 ## 先后顺序
 
 1. **监管文件和公司公告**：财报数字、分部、股本、管理层、风险因素以此为准。入口：美国 [EDGAR](https://www.sec.gov/edgar/search/)，港股 [披露易](https://www.hkexnews.hk/)，A 股 [巨潮资讯](https://www.cninfo.com.cn/)。网站拒绝自动访问时，改用公司投资者关系页面，不绕过限制。
-2. **行情工具**：现价、K 线、同行倍数。本机装了 TradingView 时用 `tradingview-reader` skill 取；没有就用下一条的 yfinance（`yfinance-data` skill 或本 skill 的脚本）。
+2. **行情工具**：现价、K 线、同行倍数。有 TradingView 或券商工具时先用它们；没有就用下一条的 yfinance。
 3. **yfinance**（Yahoo 数据，非官方）：一致预期、预期修正、财报日期。可能滞后或缺项，财报数字要用第 1 类抽查。
 4. **媒体和研究机构**：行业空间、并购、竞争动态，注明机构和日期。
 
