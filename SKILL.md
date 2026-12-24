@@ -24,7 +24,7 @@ description: "用 5+2 分析法写完整的个股基本面分析文章。当用�
 - **命名**：`<代码或简称>_基本面分析_<日期>.docx`、`<代码或简称>_估值模型_<日期>.xlsx`，日期写成 YYYY-MM-DD。同名文件已存在且不是这次生成的，先问用户。
 - **工具**：写 Word 和画图用 `uv run --no-project --with python-docx --with matplotlib python <脚本>`，与估值脚本同一种调用方式，系统 Python 里有没有装这些包都能跑。标题和表格前的说明行设 `keep_with_next`，免得标题孤立在页尾。校验用 `officecli validate <文件>`，查排版问题用 `officecli view <文件> issues`。缺哪个就换同类工具，并说明哪项检查没做。
 - **中间文件**：图片、脚本、输入 JSON 放临时目录，不放进 `output/`。估值脚本会把输入存进 Excel 的“输入”工作表，改假设时从那里取出来重跑；另加工作表时保留这一页。
-- **看两遍**：图片插入前先打开看；成稿后用 `officecli view <文件>.docx screenshot --page 1-N`（或 `--grid` 出一张全文缩略图）逐页看，查空白页、遮挡、表格断开和孤立标题。
+- **看两遍**：图片插入前先打开看；成稿后用 `officecli view <文件>.docx screenshot --page 1-N`（或 `--grid` 出一张全文缩略图）逐页看，查空白页、遮挡、表格断开和孤立标题。macOS 上这是 HTML 渲染，分页与 Word 实际打开时只是近似：孤立标题靠 `keep_with_next` 防，截图主要看图表和表格有没有被裁切。
 
 ## 文章结构
 

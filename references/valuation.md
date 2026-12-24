@@ -11,7 +11,7 @@
 | 收租类（REITs 等） | `valuation-reit.md` | `scripts/reit.py` |
 | 尚无收入 | `valuation-rnpv.md` | `scripts/rnpv.py` |
 
-四个脚本都接受多情景，按悲观、基准、乐观的顺序填，中间那个情景用于敏感性和压力测试。输入会原样存进 Excel 的“输入”工作表。
+`dcf.py`、`excess_return.py`、`reit.py` 接受多情景，按悲观、基准、乐观的顺序填，中间那个情景用于敏感性和压力测试；`rnpv.py` 没有情景，用“成功率 × 销售峰值”二维表代替。四个脚本都把输入原样存进 Excel 的“输入”工作表。
 
 ## 2. 关键假设表
 
