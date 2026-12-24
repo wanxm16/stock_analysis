@@ -109,3 +109,7 @@ bash scripts/selftest.sh
 - **判断**：结论不能强于证据，换一种合理方法结论就变的写成"取决于"；多种方法差距大时给区间；只说"按这些假设偏贵或偏便宜"，不给买卖建议；文末注明不构成投资建议。
 
 完整规则见 `SKILL.md`。
+
+## License
+
+MIT，见 `LICENSE`。估值部分方法参考 [himself65/finance-skills](https://github.com/himself65/finance-skills)（MIT）的 company-valuation。
