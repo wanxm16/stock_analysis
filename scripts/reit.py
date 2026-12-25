@@ -2,6 +2,7 @@
 
 用法: uv run --no-project --with openpyxl python reit.py 输入.json 输出.xlsx
 
+可选 review 的参数及示例见 references/valuation-review.md。
 输入示例（虚构公司；金额与股数单位要对应，如百万和百万股）:
 {
   "name": "示例", "currency": "USD", "unit": "百万", "price": 50, "shares": 100,
@@ -204,6 +205,13 @@ def write_xlsx(c, path, notes):
         w.column_dimensions[k].width = 18
     if c.get("growth_drivers"):
         write_drivers(c, wb, b, i, h)
+    if __package__:
+        from .valuation_review import add_review
+    else:
+        from valuation_review import add_review
+    center = 21 + len(c["scenarios"]) // 2
+    add_review(wb, c, "reit", "估值!B4", [("每股净资产", f"估值!D{center}"),
+               ("股利折现", f"估值!E{center}")], "估值!B5+估值!B6")
     k = wb.create_sheet("输入")
     k["A1"] = "生成本文件用的输入。要改假设重跑脚本，把第 3 行起的内容存成 .json。直接改其他工作表的蓝字不会更新这里。"
     for line in json.dumps(c, ensure_ascii=False, indent=2).splitlines():
@@ -213,7 +221,8 @@ def write_xlsx(c, path, notes):
 
 
 def main(src, dst):
-    c = json.load(open(src, encoding="utf-8"))
+    with open(src, encoding="utf-8") as file:
+        c = json.load(file)
     check(c)
     P, notes = c["price"], []
     for n, s in c["scenarios"].items():

@@ -10,16 +10,17 @@
   {"type": "金额", "claim": "收购付款 30 亿", "draft": "30 亿", "source": "年报现金流量表第 60 页",
    "link": "https://example.com/b", "found": "Acquisitions (3,000)", "result": "一致"}
 ]
-type    日期 | 人事治理 | 金额 | 利润口径 | 股价高低点 | 未披露 | 其他
+type    日期 | 人事治理 | 金额 | 利润口径 | 股价高低点 | 未披露 | 历史分位和同行 | EPV 与安全边际 | 持有回报和压力测试 | 其他
 found   原文里的字句或数字；“未披露”类写查过哪几份文件
 result  一致 | 已改正 | 未能核实。“一致”的可以不填 draft；“未能核实”的可以不填 link，但正文里要标出来或删掉
 """
 import json
 import sys
 
-TYPES = ("日期", "人事治理", "金额", "利润口径", "股价高低点", "未披露", "其他")
+CORE_TYPES = ("日期", "人事治理", "金额", "利润口径", "股价高低点", "未披露")
+TYPES = CORE_TYPES + ("历史分位和同行", "EPV 与安全边际", "持有回报和压力测试", "其他")
 RESULTS = ("一致", "已改正", "未能核实")
-COLS = (("type", "类型", 12), ("claim", "正文说法（定稿）", 40), ("draft", "初稿写法", 24), ("source", "核对的原始文件", 32),
+COLS = (("type", "类型", 22), ("claim", "正文说法（定稿）", 40), ("draft", "初稿写法", 24), ("source", "核对的原始文件", 32),
         ("link", "链接", 36), ("found", "原文怎么写", 40), ("result", "结果", 12))
 
 
@@ -42,7 +43,8 @@ def main(src, dst):
     from openpyxl import load_workbook
     from openpyxl.styles import Alignment, Font, PatternFill
     from openpyxl.utils import get_column_letter as L
-    rows = json.load(open(src, encoding="utf-8"))
+    with open(src, encoding="utf-8") as file:
+        rows = json.load(file)
     check(rows)
     wb = load_workbook(dst)
     if "核查" in wb.sheetnames:
@@ -60,7 +62,7 @@ def main(src, dst):
     ws.freeze_panes = "A2"
     wb.save(dst)
     print(f"共核查 {len(rows)} 条：" + "，".join(f"{x} {sum(r['result'] == x for r in rows)}" for x in RESULTS))
-    none = [t for t in TYPES[:-1] if all(r["type"] != t for r in rows)]
+    none = [t for t in CORE_TYPES if all(r["type"] != t for r in rows)]
     if none:
         print("注意：这些类型没有记录，确认正文里确实没有这类说法：" + "、".join(none))
     for r in rows:

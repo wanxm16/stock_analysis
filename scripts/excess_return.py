@@ -5,6 +5,7 @@
 
 用法: uv run --no-project --with openpyxl python excess_return.py 输入.json 输出.xlsx
 
+可选 review 的参数及示例见 references/valuation-review.md。
 输入示例（虚构公司；股数单位与金额单位对应，如金额用百万、股数也用百万）:
 {
   "name": "示例银行", "currency": "USD", "unit": "百万", "price": 60,
@@ -171,6 +172,13 @@ def write_xlsx(cfg, results, path):
     ws.column_dimensions["A"].width = 36
     for c in "BCDEF":
         ws.column_dimensions[c].width = 18
+    if __package__:
+        from .valuation_review import add_review
+    else:
+        from valuation_review import add_review
+    center = 10 + len(results) // 2
+    add_review(wb, cfg, "financials", "汇总!B4", [("超额收益永续法", f"汇总!B{center}"),
+               ("超额收益消退法", f"汇总!C{center}")], "汇总!B6")
     k = wb.create_sheet("输入")
     k["A1"] = "生成本文件用的输入。要改假设重跑脚本，把第 3 行起的内容存成 .json。直接改其他工作表的蓝字不会更新这里。"
     for line in json.dumps(cfg, ensure_ascii=False, indent=2).splitlines():
@@ -180,7 +188,8 @@ def write_xlsx(cfg, results, path):
 
 
 def main(src, dst):
-    cfg = json.load(open(src, encoding="utf-8"))
+    with open(src, encoding="utf-8") as file:
+        cfg = json.load(file)
     results = []
     for name, sc in cfg["scenarios"].items():
         p = prepare(cfg, sc)

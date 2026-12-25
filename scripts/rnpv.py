@@ -2,6 +2,7 @@
 
 用法: uv run --no-project --with openpyxl python rnpv.py 输入.json 输出.xlsx
 
+可选 review 的参数及示例见 references/valuation-review.md。
 输入示例（虚构公司；金额与股数单位要对应，如百万和百万股）:
 {
   "name": "示例药业", "currency": "USD", "unit": "百万", "price": 20,
@@ -215,6 +216,12 @@ def write_xlsx(c, path_, notes, table):
     w.column_dimensions["A"].width = 34
     for k in "BCDEF":
         w.column_dimensions[k].width = 16
+    if __package__:
+        from .valuation_review import add_review
+    else:
+        from valuation_review import add_review
+    second = ("假设增发后", f"汇总!D{n+4}") if f.get("amount") else ("未设增发", '"不适用"')
+    add_review(wb, c, "rnpv", "汇总!B4", [("未增发", f"汇总!D{n+3}"), second])
     k = wb.create_sheet("输入")
     k["A1"] = "生成本文件用的输入。要改假设重跑脚本，把第 3 行起的内容存成 .json。直接改其他工作表的蓝字不会更新这里。"
     for line in json.dumps(c, ensure_ascii=False, indent=2).splitlines():
@@ -224,7 +231,8 @@ def write_xlsx(c, path_, notes, table):
 
 
 def main(src, dst):
-    c = json.load(open(src, encoding="utf-8"))
+    with open(src, encoding="utf-8") as file:
+        c = json.load(file)
     check(c)
     P, p, notes = c["price"], c["programs"][0], []
     for q in c["programs"]:

@@ -39,7 +39,9 @@ stock-analysis/
 │   ├── valuation-financials.md # 超额收益模型做法（银行、保险、券商）
 │   ├── valuation-reit.md       # 收租类公司做法（NAV、P/AFFO、股利折现、每股增长拆解）
 │   ├── valuation-rnpv.md       # 尚无收入公司做法（rNPV）
-│   ├── fact-check.md           # 事实核查：七类易错点、核对方法、记录格式
+│   ├── valuation-review.md     # 估值复核的四个问题、选填条件与输入骨架
+│   ├── valuation-review-detail.md # 历史分位、EPV、持有回报的计算细则和完整示例
+│   ├── fact-check.md           # 事实核查的易错点、核对方法、记录格式
 │   └── writing.md              # 写法、Word/图表工具调用、排版检查
 └── scripts/
     ├── fetch_expectations.py   # 取一致预期、预期修正、财报 EPS 对比与股价反应（yfinance）
@@ -48,6 +50,8 @@ stock-analysis/
     ├── excess_return.py        # 超额收益模型（银行、保险、券商）
     ├── reit.py                 # 收租类公司（NAV、P/AFFO、股利折现）
     ├── rnpv.py                 # 尚无收入公司的风险调整后现值
+    ├── valuation_review.py     # 四个主模型共用的估值复核与回报计算
+    ├── test_valuation_review.py # 离线核验输入示例、复核规则和工作簿公式
     ├── add_checks.py           # 把事实核查记录写进估值 Excel 的“核查”工作表
     └── selftest.sh             # 用各脚本自带的示例输入跑一遍，确认能出 Excel 并通过校验
 ```
@@ -57,7 +61,7 @@ stock-analysis/
 1. 确定标的，有歧义先问。
 2. 判断公司特征（见下表），定下财务指标和估值方法。
 3. 读 `references/data-sources.md`，取数。
-4. 读 `references/valuation.md` 和对应的方法文件，跑估值脚本。
+4. 读 `references/valuation.md` 和对应的方法文件，按 `references/valuation-review.md` 选填复核项，跑估值脚本。
 5. 读 `references/writing.md`，画图、写文章。
 6. 事实核查：按 `references/fact-check.md` 回到原始文件逐条核对，记录写进 Excel。
 7. 按 SKILL.md 的"交稿前自查"逐条核对，再交付。
@@ -115,6 +119,8 @@ uv run --no-project --with openpyxl python scripts/add_checks.py 核查.json 估
 # 改过脚本后自测
 bash scripts/selftest.sh
 ```
+
+[估值复核与持有回报](references/valuation-review.md) 说明共用的 `review` 输入。四个模型均输出安全边际。有可追溯的时点数据时才做历史分位。填写 `history`、`epv` 或 `returns` 时按需查阅[计算细则与完整示例](references/valuation-review-detail.md)。普通企业 DCF 支持按分部收入、成本率建模和二维压力测试。
 
 每个估值脚本的输入 JSON 格式和字段说明写在脚本文件开头的 docstring 里。共同特点：
 

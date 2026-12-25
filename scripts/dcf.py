@@ -3,10 +3,11 @@
 用法: uv run --no-project --with openpyxl python dcf.py 输入.json 输出.xlsx
 不适用于银行、保险等以负债为经营工具的公司。
 
+可选 review 的参数及示例见 references/valuation-review.md。
 输入示例（虚构公司；金额单位自定，但要全部一致，股数单位与金额单位对应）:
 {
   "name": "示例公司", "currency": "USD", "unit": "百万",
-  "valuation_date": "2030-03-31", "first_fy_end": "2030-12-31",
+  "valuation_date": "2030-03-29", "first_fy_end": "2030-12-31",
   "price": 50, "base_revenue": 1000, "net_debt": 200, "other_claims": 0, "shares": 100,
   "wacc": 0.09, "terminal_growth": 0.025, "terminal_ronic": 0.15,
   "exit_metric": "nopat",
@@ -14,9 +15,9 @@
     "基准": {"growth": [0.08,0.06,0.05,0.04,0.03], "margin": [0.2,0.2,0.21,0.21,0.21],
             "tax": 0.21, "da": 0.04, "capex": 0.05, "nwc": 0.1, "exit_multiple": 14}
   },
-  "alternatives": [{"name": "Beta 不做调整", "set": {"wacc": 0.1}}, {"name": "末年利润率回到十年中位数", "set": {"margin": [0.2,0.195,0.19,0.185,0.18]}}],
-  "assumptions": [["末年利润率","判断","21%","近 5 年中位数","回到十年中位数 18%","−3.2 / −3.4"],
-                  ["Beta","口径","1.05（5 年周度，Blume 调整）","scripts/beta.py","不做调整 1.08","−0.9 / −0.3"]]
+  "alternatives": [{"name": "股权风险溢价上升，WACC 增至 10%", "set": {"wacc": 0.1}}, {"name": "末年利润率回到十年中位数", "set": {"margin": [0.2,0.195,0.19,0.185,0.18]}}],
+  "assumptions": [["末年利润率","判断","21%","近 5 年中位数","回到十年中位数 18%","-3.23 / -3.40"],
+                  ["WACC","判断","9%","虚构资本结构示例","提高至 10%","-3.34 / -1.01"]]
 }
 base_revenue   首个预测年度之前那个完整财年的收入（该财年还没结束时，用已公布季度加剩余季度指引拼出来，并在文中写明）
 first_fy_end   首个预测财年的结束日。可以在估值日之后 15 个月以内：超过 12 个月时首年现金流全额计入，折现年数按实际天数
@@ -31,7 +32,7 @@ capex_history 配合 useful_life，历年资本开支金额，如 {"2025": 40, "
 first_year    可选，首个预测年的标签。默认取 first_fy_end 的年份；财年在 1 月 7 日以前结束时自动减一年（如 2028-01-01 结束的财年记为 2027）
 base_margin、base_da  可选，最近一期的营业利润率和折旧占收入，填了会算“新增折旧完全抵消不掉”的压力测试
 capex_floor   可选，“资本开支不回落”压力测试里的下限（占收入），默认取首个预测年的比例
-assumptions   每行 4 列（假设｜取值｜依据｜参照）或 6 列（假设｜口径或判断｜本文取值｜依据｜另一种合理取法｜每股变化）；每股变化从 alternatives 的输出抄
+assumptions   每行 4 列（假设｜取值｜依据｜参照）或 6 列（假设｜口径或判断｜本文取值｜依据｜另一种合理取法｜每股变化）。每股变化按“永续法 / 倍数法”填 alternatives 输出的两项差额，改输入后重算
 implied_fix_years  可选，反推现价时固定前几年的增速不动（如首年已有公司指引），只解之后年份；默认 0
 alternatives  可选，换一种取法重算基准情景，每条写 name 和 set；set 可改情景里的任何一项，以及 net_debt、other_claims、shares、base_revenue
 情景里可以覆盖 wacc、terminal_growth、terminal_ronic；tax/da/capex/nwc 可写单值或逐年列表
@@ -40,6 +41,7 @@ alternatives  可选，换一种取法重算基准情景，每条写 name 和 se
 import json
 import sys
 from datetime import date
+from math import isfinite
 
 KEYS = ("tax", "da", "capex", "nwc")
 METRICS = ("nopat", "ebit", "ebitda", "revenue")
@@ -55,7 +57,37 @@ def assumption_header(rows):
     return ASSUMPTION_HEADERS[n]
 
 
+DRIVERS = {"revenue_parts": "growth", "cost_ratios": "margin"}
+
+
+def expand_drivers(cfg, sc):
+    """分部收入、成本率分别替代增速和营业利润率。保留原始输入，便于 Excel 复算。"""
+    out = dict(sc)
+    for key, target in DRIVERS.items():
+        if key not in sc:
+            continue
+        parts = sc[key]
+        if target in sc or not isinstance(parts, dict) or not parts:
+            raise ValueError(f"{key} 需提供非空的分项，且不能同时填 {target}")
+        for name, path in parts.items():
+            if not name.strip() or not isinstance(path, list) or not path or any(
+                    type(x) not in (int, float) or not isfinite(x) or x < 0 for x in path):
+                raise ValueError(f"{key} 的每个分项须提供逐年非负数列")
+        if len({len(path) for path in parts.values()}) != 1:
+            raise ValueError(f"{key} 各分项的年数不一致")
+        totals = [sum(row) for row in zip(*parts.values())]
+        if key == "revenue_parts":
+            prior = [cfg["base_revenue"]] + totals[:-1]
+            if min(totals + prior) <= 0:
+                raise ValueError("合计收入必须为正")
+            out[target] = [v / base - 1 for v, base in zip(totals, prior)]
+        else:
+            out[target] = [1 - v for v in totals]
+    return out
+
+
 def prepare(cfg, sc):
+    sc = expand_drivers(cfg, sc)
     n = len(sc["growth"])
     p = {k: sc.get(k, cfg.get(k)) for k in ("wacc", "terminal_growth", "terminal_ronic")}
     p.update(growth=list(sc["growth"]), margin=list(sc["margin"]), exit_multiple=sc["exit_multiple"])
@@ -216,7 +248,7 @@ def sensitivity(cfg, p):
 
 
 ALT_TOP = ("net_debt", "other_claims", "shares", "base_revenue")
-ALT_SC = ("growth", "margin", "exit_multiple", "wacc", "terminal_growth", "terminal_ronic") + KEYS
+ALT_SC = ("growth", "margin", "exit_multiple", "wacc", "terminal_growth", "terminal_ronic") + KEYS + tuple(DRIVERS)
 
 
 def alternatives(cfg):
@@ -228,6 +260,10 @@ def alternatives(cfg):
             raise ValueError(f"alternatives「{a['name']}」不认识 {bad}")
         c = {**cfg, **{k: x for k, x in a["set"].items() if k in ALT_TOP}}
         sc = {**scs[len(scs) // 2], **{k: x for k, x in a["set"].items() if k in ALT_SC}}
+        for driver, target in DRIVERS.items():
+            for key, other in ((driver, target), (target, driver)):
+                if key in a["set"] and other not in a["set"]:
+                    sc.pop(other, None)
         out.append((a["name"], value(c, prepare(c, sc))))
     return out
 
@@ -254,7 +290,53 @@ def warnings(name, p, v):
     return [f"{name}: {x}" for x in w]
 
 
+def write_stress(wb, cfg, mid, base_sheet, review):
+    """沿用 value 重算各格，包含首年折算和资本开支驱动的折旧。"""
+    name, p, _ = mid
+    ws = review.sheet(wb, "压力测试", [30, 18, 18, 18, 18, 18],
+                      f"{name} · 表内为生成时的每股价值快照，改假设须重跑脚本。固定步长仅作敏感性检验。")
+    axes = [
+        ("永续法 · 各年收入增速变动 × 各年营业利润率变动", "增长率 ↓ / 利润率 →",
+         "growth", .02, "margin", .02, "perpetuity"),
+        ("永续法 · 折现率变动 × 永续增速变动", "WACC ↓ / 永续增速 →",
+         "wacc", .005, "terminal_growth", .0025, "perpetuity"),
+        ("倍数法 · 各年收入增速变动 × 退出倍数相对变动", "增长率 ↓ / 退出倍数 →",
+         "growth", .02, "exit_multiple", .10, "multiple"),
+    ]
+    for i, (title, label, x, dx, y, dy, method) in enumerate(axes):
+        row = 3 + 8*i
+        review.band(ws, row, title, 6, dark=True)
+        steps = range(-2, 3)
+        axis_format = "0.00%;(0.00%);0.00%" if y == "terminal_growth" else review.PCT
+        review.line(ws, row+1, [label, *[j*dy for j in steps]], [None]+[axis_format]*5, head=True)
+        for j in steps:
+            cells = [j*dx]
+            for k in steps:
+                delta = k*dy*(p[y] if y == "exit_multiple" else 1)
+                q = shifted(shifted(p, x, j*dx), y, delta)
+                if (min(q["growth"]) <= -1 or q["wacc"] <= max(0, q["terminal_growth"])
+                        or q["terminal_ronic"] <= q["terminal_growth"]
+                        or (method == "perpetuity" and q["margin"][-1] <= 0)):
+                    cells.append("不适用")
+                else:
+                    cells.append(value(cfg, q)[method])
+            review.line(ws, row+4+j, cells, [review.PCT]+[review.NUM]*5)
+    review.band(ws, 27, "以下随基准表联动。远期占比按企业价值计算，含从第六个预测财年起的现金流和终值。", 6)
+    review.line(ws, 28, ["终值方法", "前五期现值", "其余期现值", "终值现值", "企业价值", "远期占比"], head=True)
+    q = f"'{base_sheet}'!"
+    end = review.col(min(5, len(p["growth"])) + 1)
+    for r, c, method in [(29, "B", "永续法"), (30, "C", "退出倍数")]:
+        review.line(ws, r, [method, f"=SUM({q}B18:{end}18)", f"=E{r}-B{r}-D{r}",
+                            f"={q}{c}22", f"={q}{c}23", f'=IF(E{r}>0,1-B{r}/E{r},"不适用")'],
+                    [None]+[review.NUM]*4+[review.PCT])
+    review.band(ws, 31, "预测不足五期时单列终值，不把它解读成第五年后的占比。前期现金流为负时远期占比可能超过 100%。", 6)
+
+
 def write_xlsx(cfg, results, path):
+    if __package__:
+        from . import valuation_review as review
+    else:
+        import valuation_review as review
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill
     from openpyxl.utils import get_column_letter as L
@@ -287,7 +369,7 @@ def write_xlsx(cfg, results, path):
         ws[f"{L(j)}{r0}"].fill = head
     for si, (name, p, v) in enumerate(results):
         t = wb.create_sheet(name[:31])
-        q = f"'{t.title}'!"
+        q = "'" + t.title.replace("'", "''") + "'!"
         n = len(p["growth"])
         for i, (k, key) in enumerate([("折现率", "wacc"), ("永续增速", "terminal_growth"), ("新增资本回报率", "terminal_ronic"), ("退出倍数", "exit_multiple")], 1):
             put(t, f"A{i}", k)
@@ -306,16 +388,38 @@ def write_xlsx(cfg, results, path):
                 put(t, f"{L(i + 2)}29", cfg["capex_history"][str(y)], "#,##0.0", inp)
             put(t, "A29", "金额")
             spend = [f"{L(i + 2)}29" for i in range(life)] + [f"{L(i + 2)}13*{L(i + 2)}11" for i in range(n)]
+        blocks, row = {}, 31
+        sc = cfg["scenarios"][name]
+        for key, title in (("revenue_parts", "分部收入"), ("cost_ratios", "营业成本与费用率")):
+            if key not in sc:
+                continue
+            put(t, f"A{row}", title, font=bold)
+            for j in range(n):
+                put(t, f"{L(j+2)}{row}", y0+j, font=bold)
+            blocks[DRIVERS[key]] = (row+1, row+len(sc[key]))
+            for part, series in sc[key].items():
+                row += 1
+                put(t, f"A{row}", part)
+                t[f"A{row}"].data_type = "s"
+                for j, x in enumerate(series, 2):
+                    put(t, f"{L(j)}{row}", x, "#,##0.0" if key == "revenue_parts" else "0.0%", inp)
+            row += 2
         for i in range(n):
             c, prev = L(i + 2), L(i + 1)
             put(t, f"{c}6", y0 + i, font=bold)
+            pr = "汇总!$B$8" if i == 0 else f"{prev}13"
             for r, key in zip(range(7, 13), ("growth", "margin") + KEYS):
-                put(t, f"{c}{r}", p[key][i], "0.0%", inp)
+                if key in blocks:
+                    start, stop = blocks[key]
+                    total = f"SUM({c}{start}:{c}{stop})"
+                    formula = f"={total}/{pr}-1" if key == "growth" else f"=1-{total}"
+                    put(t, f"{c}{r}", formula, "0.0%")
+                else:
+                    put(t, f"{c}{r}", p[key][i], "0.0%", inp)
             if hist:
                 k = life + i
                 full = "".join("+" + x for x in spend[k - life + 1:k])
                 put(t, f"{c}10", f"=(({spend[k]}+{spend[k - life]})/2{full})/{life}/{c}13", "0.0%")
-            pr = "汇总!$B$8" if i == 0 else f"{prev}13"
             put(t, f"{c}13", f"={pr}*(1+{c}7)", "#,##0.0")
             put(t, f"{c}14", f"={c}13*{c}8", "#,##0.0")
             put(t, f"{c}15", f"={c}14-MAX({c}14,0)*{c}9", "#,##0.0")
@@ -336,8 +440,8 @@ def write_xlsx(cfg, results, path):
             put(t, f"{c}23", f"=SUM(B18:{e}18)+{c}22", "#,##0.0")
             put(t, f"{c}24", f"={c}23-汇总!$B$9-汇总!$B$10", "#,##0.0")
             put(t, f"{c}25", f"={c}24/汇总!$B$11", "0.00", bold)
-            put(t, f"{c}26", f"={c}22/{c}23", "0.0%")
-        t.column_dimensions["A"].width = 22
+            put(t, f"{c}26", f'=IF({c}23>0,{c}22/{c}23,"不适用")', "0.0%")
+        t.column_dimensions["A"].width = 32 if blocks else 22
         peak = cfg["base_revenue"]
         for g in p["growth"]:
             peak = max(peak, peak * (1 + g))
@@ -348,8 +452,10 @@ def write_xlsx(cfg, results, path):
         t.freeze_panes = "B7"
         r = r0 + 1 + si
         put(ws, f"A{r}", name)
+        ws[f"A{r}"].data_type = "s"
+        terminal_base = m.replace(e, q + e)
         for c, f, fmt in (("B", f"={q}B25", "0.00"), ("C", f"={q}C25", "0.00"), ("D", f"=B{r}/$B$7-1", "0%"), ("E", f"=C{r}/$B$7-1", "0%"),
-                          ("F", f"={q}B26", "0%"), ("G", f"={q}C26", "0%"), ("H", f"={q}B21/({m.replace(e, q + e)})", "0.0")):
+                          ("F", f"={q}B26", "0%"), ("G", f"={q}C26", "0%"), ("H", f'=IF({terminal_base}>0,{q}B21/({terminal_base}),"不适用")', "0.0")):
             put(ws, f"{c}{r}", f, fmt)
     r = r0 + len(results) + 3
     put(ws, f"A{r}", "以下由脚本算出，改输入后要重跑脚本才会更新", font=bold)
@@ -399,6 +505,12 @@ def write_xlsx(cfg, results, path):
     ws.column_dimensions["A"].width = 34
     for c in "BCDEFGH":
         ws.column_dimensions[c].width = max(18, int(len(f"{cfg['base_revenue'] * 20:,.1f}") * 1.35) + 2)
+    mid_index = len(results) // 2
+    center = r0 + 1 + mid_index
+    base_sheet = wb.worksheets[1 + mid_index].title.replace("'", "''")
+    review.add_review(wb, cfg, "dcf", "汇总!B7", [("DCF 永续法", f"汇总!B{center}"), ("DCF 退出倍数", f"汇总!C{center}")],
+               "汇总!B11", f"'{base_sheet}'!B1")
+    write_stress(wb, cfg, mid, base_sheet, review)
     k = wb.create_sheet("输入")
     k["A1"] = "生成本文件用的输入。要改假设重跑脚本，把第 3 行起的内容存成 .json。直接改其他工作表的蓝字不会更新这里。"
     for line in json.dumps(cfg, ensure_ascii=False, indent=2).splitlines():
@@ -408,7 +520,8 @@ def write_xlsx(cfg, results, path):
 
 
 def main(src, dst):
-    cfg = json.load(open(src, encoding="utf-8"))
+    with open(src, encoding="utf-8") as file:
+        cfg = json.load(file)
     if cfg.get("exit_metric", "nopat") not in METRICS:
         raise ValueError(f"exit_metric 应为 {METRICS} 之一")
     results = []
