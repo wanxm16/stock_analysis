@@ -421,7 +421,8 @@ def returns_sheet(wb, rev, price, shares, claims, cfg):
                 f'=IF(ISNUMBER(B{b}),IF(ABS(SUM(B{c}:F{c})-B{b})<0.0000001,"一致","请复核"),{NA})',
                 # 达标买入价：按要求年化折现期末价和留存股息；达标退出倍数：现价按要求年化增长到期末所需的倍数
                 f"=IF(AND(ISNUMBER(A{b}),$D$10>0),(A{b}+F{a})/(1+$D$10)^A{a},{NA})",
-                f"=IF(AND(ISNUMBER(A{b}),$D$10>0,B4*(1+$D$10)^A{a}-F{a}>0,B{a}>0),((B4*(1+$D$10)^A{a}-F{a})*G{a}+D{a})/B{a},{NA})",
+                # 目标期末价和目标企业价值（股权倍数时即股权价值）都要为正，与回报一致性页同一判断
+                f"=IF(AND(ISNUMBER(A{b}),$D$10>0,B4*(1+$D$10)^A{a}-F{a}>0,B{a}>0,(B4*(1+$D$10)^A{a}-F{a})*G{a}+D{a}>0),((B4*(1+$D$10)^A{a}-F{a})*G{a}+D{a})/B{a},{NA})",
             ],
             [NUM, PCT, PCT, NUM, PCT, MULT, None, NUM, MULT],
         )

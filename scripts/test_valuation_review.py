@@ -217,6 +217,9 @@ class ReviewTests(unittest.TestCase):
             render(folder, dcf, edge, "edge")
             edge["review"]["returns"][0]["end"] = 1300
             render(folder, dcf, edge, "mismatch")
+            cash = deepcopy(cfg)
+            cash["review"]["returns"][0]["claims"] = -8000  # 目标企业价值为负：两页都应为不适用
+            render(folder, dcf, cash, "cash")
             for module, metric, base in [(excess_return, "P/TBV", 10000), (reit, "P/AFFO", 357)]:
                 other = example(module)
                 other["valuation_date"] = cfg["valuation_date"]
@@ -325,6 +328,9 @@ class ReviewTests(unittest.TestCase):
             check("安全边际", "B6", v["multiple"], books["edge"])
             for cell in ("F16", "F25"):
                 self.assertEqual(books["edge"]["投资回报"][cell].value, "不适用")
+            self.assertAlmostEqual(books["edge"]["投资回报"]["I16"].value, books["edge"]["回报一致性"]["I7"].value, places=7)
+            self.assertEqual(books["cash"]["投资回报"]["I16"].value, "不适用")
+            self.assertEqual(books["cash"]["回报一致性"]["I7"].value, "不适用")
             self.assertEqual(books["edge"]["安全边际"]["B28"].value, "不适用")
             for row in (16, 25, 34, 43):
                 self.assertEqual(wb["投资回报"][f"G{row}"].value, "一致")
