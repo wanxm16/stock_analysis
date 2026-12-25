@@ -120,7 +120,7 @@ uv run --no-project --with openpyxl python scripts/add_checks.py 核查.json 估
 bash scripts/selftest.sh
 ```
 
-[估值复核与持有回报](references/valuation-review.md) 说明共用的 `review` 输入。四个模型均输出安全边际。有可追溯的时点数据时才做历史分位。填写 `history`、`epv` 或 `returns` 时按需查阅[计算细则与完整示例](references/valuation-review-detail.md)。普通企业 DCF 支持按分部收入、成本率建模和二维压力测试。
+[估值复核与持有回报](references/valuation-review.md) 说明共用的 `review` 输入。四个模型均输出安全边际。有可追溯的时点数据时才做历史分位。填写 `history`、`epv` 或 `returns` 时按需查阅[计算细则与完整示例](references/valuation-review-detail.md)。普通企业 DCF 另支持按分部收入、成本率建模，输出二维压力测试，并在“回报一致性”页把持有期末的现金流估值和市场退出假设放在一起比较。
 
 每个估值脚本的输入 JSON 格式和字段说明写在脚本文件开头的 docstring 里。共同特点：
 

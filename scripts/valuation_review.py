@@ -400,7 +400,7 @@ def returns_sheet(wb, rev, price, shares, claims, cfg):
         line(
             ws,
             b - 1,
-            ["期末股价", "含息总回报", "含息年化", "含息折现值", "倍数不变年化", "盈亏平衡倍数", "回报核对"],
+            ["倍数法期末股价", "含息总回报", "倍数法年化", "含息折现值", "倍数不变年化", "盈亏平衡倍数", "回报核对"],
             head=True,
         )
         # 期末股价不含股息。累计股息在持有期内以零利率留存到期末。
@@ -470,6 +470,7 @@ def add_review(wb, cfg, model, price, anchors, shares=None, wacc=None):
         "epv",
         "returns",
         "equity_rate",
+        "required_return",
     }:
         raise ValueError("review 字段不符合 references/valuation-review.md")
     number(cfg["price"], "price", positive=True)

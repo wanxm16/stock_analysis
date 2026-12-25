@@ -15,12 +15,13 @@ from pathlib import Path
 from openpyxl import load_workbook
 
 if __package__:
-    from . import add_checks, dcf, excess_return, reit, rnpv
+    from . import add_checks, dcf, excess_return, holding_bridge, reit, rnpv
     from . import valuation_review as review
 else:
     import add_checks
     import dcf
     import excess_return
+    import holding_bridge
     import reit
     import rnpv
     import valuation_review as review
@@ -133,6 +134,24 @@ class ReviewTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             review.return_inputs(case, False)
 
+    def test_holding_dates(self):
+        case = full_example()["review"]["returns"][0]
+        cases = {"基准": ("基准", 5)}
+        match = holding_bridge.match_case
+        self.assertEqual(match(case | {"years": 1096 / 365}, cases, 1, "EV/Sales")[1], 3)
+        for bad in ({"dcf_period": 6}, {"dcf_scenario": "未知"}, {"years": 3.1}):
+            with self.assertRaises(ValueError):
+                match(case | bad, cases, 1, "EV/Sales")
+        self.assertIsNone(match({}, cases, 1, "EV/Sales"))
+        cfg = {"review": {"returns": [{"name": "x", "dcf_scenario": "基准", "dcf_period": 3}, {"name": "y", "years": 2.0}]}}
+        holding_bridge.fill_years(cfg, 1.1)
+        self.assertAlmostEqual(cfg["review"]["returns"][0]["years"], 3.1)
+        self.assertEqual(cfg["review"]["returns"][1]["years"], 2.0)
+        with self.assertRaises(ValueError):
+            holding_bridge.fill_years({"review": {"returns": [{"dcf_period": 0}]}}, 1)
+        with self.assertRaises(ValueError):
+            match(case, cases, 1, "P/S")
+
     def test_scope(self):
         cfg = full_example()
         epv = cfg["review"]["epv"]
@@ -196,6 +215,8 @@ class ReviewTests(unittest.TestCase):
                 "乐观": sc | {"exit_multiple": 17},
             }
             render(folder, dcf, edge, "edge")
+            edge["review"]["returns"][0]["end"] = 1300
+            render(folder, dcf, edge, "mismatch")
             for module, metric, base in [(excess_return, "P/TBV", 10000), (reit, "P/AFFO", 357)]:
                 other = example(module)
                 other["valuation_date"] = cfg["valuation_date"]
@@ -255,6 +276,22 @@ class ReviewTests(unittest.TestCase):
 
             p = dcf.prepare(cfg, cfg["scenarios"]["基准"])
             v = dcf.value(cfg, p)
+            tab = "回报一致性"
+            for j, method in enumerate(("perpetuity", "multiple")):
+                ev = v[method] * 100 + 200
+                for period, col in enumerate("BCDEF", 1):
+                    ev = ev * 1.09 - wb["基准"][col + "16"].value
+                    if period == 3:
+                        check(tab, f"B{9 + j}", ev)
+                        check(tab, f"D{9 + j}", ev / 1200)
+                        check(tab, f"G{9 + j}", ((ev - 150) / 110 + 3) / 1.1**3)
+                        check(tab, f"H{9 + j}", 0)
+                check(tab, f"B{18 + j}", ev)
+                check(tab, f"H{18 + j}", 0)
+            check(tab, "I7", ((50 * 1.1**3 - 3) * 110 + 150) / 1200)
+            self.assertEqual(books["mismatch"][tab]["I9"].value, "口径不符")
+            self.assertIsInstance(books["mismatch"][tab]["I7"].value, str)
+            self.assertIn("未关联", wb[tab]["A23"].value)
             check("基准", "F13", 1300)
             check("基准", "F8", 0.21)
             check("汇总", "B15", v["perpetuity"])
@@ -274,6 +311,7 @@ class ReviewTests(unittest.TestCase):
             check("历史估值", "F5", 50)
             check("历史估值", "D10", 48)
             price = (1200 * 4 - 150) / 110
+            check(tab, "E11", ((price + 3) / 50) ** (1 / 3) - 1)
             check("投资回报", "A16", price)
             check("投资回报", "C16", ((price + 3) / 50) ** (1 / 3) - 1)
             check("投资回报", "D16", (price + 3) / 1.1**3)

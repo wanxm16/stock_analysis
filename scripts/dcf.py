@@ -335,8 +335,10 @@ def write_stress(wb, cfg, mid, base_sheet, review):
 def write_xlsx(cfg, results, path):
     if __package__:
         from . import valuation_review as review
+        from .holding_bridge import fill_years, write_bridge
     else:
         import valuation_review as review
+        from holding_bridge import fill_years, write_bridge
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill
     from openpyxl.utils import get_column_letter as L
@@ -505,12 +507,14 @@ def write_xlsx(cfg, results, path):
     ws.column_dimensions["A"].width = 34
     for c in "BCDEFGH":
         ws.column_dimensions[c].width = max(18, int(len(f"{cfg['base_revenue'] * 20:,.1f}") * 1.35) + 2)
+    fill_years(cfg, first_period(cfg)[1])
     mid_index = len(results) // 2
     center = r0 + 1 + mid_index
     base_sheet = wb.worksheets[1 + mid_index].title.replace("'", "''")
     review.add_review(wb, cfg, "dcf", "汇总!B7", [("DCF 永续法", f"汇总!B{center}"), ("DCF 退出倍数", f"汇总!C{center}")],
                "汇总!B11", f"'{base_sheet}'!B1")
     write_stress(wb, cfg, mid, base_sheet, review)
+    write_bridge(wb, cfg, results, first_period(cfg)[1])
     k = wb.create_sheet("输入")
     k["A1"] = "生成本文件用的输入。要改假设重跑脚本，把第 3 行起的内容存成 .json。直接改其他工作表的蓝字不会更新这里。"
     for line in json.dumps(cfg, ensure_ascii=False, indent=2).splitlines():
