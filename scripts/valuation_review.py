@@ -347,7 +347,7 @@ def returns_sheet(wb, rev, price, shares, claims, cfg):
     ws = sheet(
         wb,
         "投资回报",
-        [25, 18, 18, 18, 18, 18, 18],
+        [25, 18, 18, 18, 18, 18, 18, 18, 18],
         f"{rev['metric']} · {rev['basis']}。经营指标按全公司{cfg['unit']}{cfg['currency']}计。每股按 {cfg.get('price_currency', cfg['currency'])} 报价。股息留存现金，不再投资。",
     )
     line(ws, 3, ["估值日", rev["asof"].isoformat()])
@@ -362,18 +362,21 @@ def returns_sheet(wb, rev, price, shares, claims, cfg):
         4,
     ):
         line(ws, r, [name, x], [None, fmt], (2,) if r == 5 else ())
-    band(ws, 9, rev["source"], 7)
+    band(ws, 9, rev["source"], 9)
     cases = rev.get("returns", [])
     if not cases:
         band(
             ws,
             10,
             "仅核算当前倍数。" + rev.get("gaps", {}).get("returns", "持有期预测缺失，未算年化回报。"),
-            7,
+            9,
         )
         return
     ke = number(rev.get("equity_rate"), "equity_rate", positive=True)
-    line(ws, 10, ["股权折现率", ke], [None, PCT], (2,))
+    req = rev.get("required_return")
+    if req is not None:
+        number(req, "required_return", positive=True)
+    line(ws, 10, ["股权折现率", ke, "要求年化", req if req is not None else "=B10"], [None, PCT, None, PCT], (2, 4) if req is not None else (2,))
     for i, case in enumerate(cases):
         if not isinstance(case, dict):
             raise TypeError("returns 中每项须为对象")
@@ -381,7 +384,7 @@ def returns_sheet(wb, rev, price, shares, claims, cfg):
         if end * multiple <= debt:
             raise ValueError("期末普通股价值非正，请改做偿付和融资压力测试")
         r = 12 + 9 * i
-        band(ws, r, label(case.get("name"), "returns.name"), 7, dark=True)
+        band(ws, r, label(case.get("name"), "returns.name"), 9, dark=True)
         line(
             ws,
             r + 1,
@@ -400,7 +403,7 @@ def returns_sheet(wb, rev, price, shares, claims, cfg):
         line(
             ws,
             b - 1,
-            ["倍数法期末股价", "含息总回报", "倍数法年化", "含息折现值", "倍数不变年化", "盈亏平衡倍数", "回报核对"],
+            ["倍数法期末股价", "含息总回报", "倍数法年化", "含息折现值", "倍数不变年化", "盈亏平衡倍数", "回报核对", "达标买入价", "达标退出倍数"],
             head=True,
         )
         # 期末股价不含股息。累计股息在持有期内以零利率留存到期末。
@@ -416,8 +419,11 @@ def returns_sheet(wb, rev, price, shares, claims, cfg):
                 f"=IF(ISNUMBER(A{b}),IF(B{a}*B8>D{a},(((B{a}*B8-D{a})/G{a}+F{a})/B4)^(1/A{a})-1,{NA}),{NA})",
                 f"=IF(AND(ISNUMBER(A{b}),B4>F{a},(B4-F{a})*G{a}+D{a}>0),((B4-F{a})*G{a}+D{a})/B{a},{NA})",
                 f'=IF(ISNUMBER(B{b}),IF(ABS(SUM(B{c}:F{c})-B{b})<0.0000001,"一致","请复核"),{NA})',
+                # 达标买入价：按要求年化折现期末价和留存股息；达标退出倍数：现价按要求年化增长到期末所需的倍数
+                f"=IF(AND(ISNUMBER(A{b}),$D$10>0),(A{b}+F{a})/(1+$D$10)^A{a},{NA})",
+                f"=IF(AND(ISNUMBER(A{b}),$D$10>0,B4*(1+$D$10)^A{a}-F{a}>0,B{a}>0),((B4*(1+$D$10)^A{a}-F{a})*G{a}+D{a})/B{a},{NA})",
             ],
-            [NUM, PCT, PCT, NUM, PCT, MULT],
+            [NUM, PCT, PCT, NUM, PCT, MULT, None, NUM, MULT],
         )
         line(ws, c - 1, ["累计回报拆解", "经营指标", "倍数", "权益扣减", "股数", "股息", "合计"], head=True)
         terms = [
@@ -440,8 +446,8 @@ def returns_sheet(wb, rev, price, shares, claims, cfg):
         band(
             ws,
             c + 1,
-            "按经营指标、倍数、权益扣减、股数、股息依次替换。盈亏平衡倍数对应累计回报为零，无正股价和正倍数解时标为不适用。",
-            7,
+            "按经营指标、倍数、权益扣减、股数、股息依次替换。盈亏平衡倍数对应累计回报为零；达标退出倍数对应要求年化（D10）。无正股价和正倍数解时标为不适用。",
+            9,
         )
 
 

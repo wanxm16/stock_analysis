@@ -66,7 +66,7 @@ def write_bridge(wb, cfg, results, first):
         3,
         [
             "要求年化",
-            review.get("required_return", "='投资回报'!B10"),
+            "='投资回报'!D10",
             "现价",
             "='投资回报'!B4",
             "口径",
@@ -75,10 +75,7 @@ def write_bridge(wb, cfg, results, first):
             "百分点",
         ],
         [None, PCT, None, NUM],
-        inputs=(2,) if "required_return" in review else (),
     )
-    if "required_return" in review:
-        number(review["required_return"], "required_return", positive=True)
     scenarios = {nm: (wb.worksheets[i + 1].title, len(p["growth"])) for i, (nm, p, _) in enumerate(results)}
     # 投资回报每组占 9 行。共用同一份期末股数、股息、经营指标和 EV 扣减。
     inv = "'投资回报'!"
